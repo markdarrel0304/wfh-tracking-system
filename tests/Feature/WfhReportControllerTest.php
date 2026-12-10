@@ -48,7 +48,8 @@ class WfhReportControllerTest extends TestCase
             ->assertOk()
             ->assertSee('Mia Lopez')
             ->assertSee('Noah Santos')
-            ->assertSee('View WFH history');
+            ->assertSee('View WFH history')
+            ->assertViewHas('summary', fn (array $summary): bool => $summary['guideline_weeks'] === 1);
 
         $this->actingAs($admin)
             ->get(route('reports.wfh.employee', array_merge(['employee' => $employee], $query)))

@@ -1,0 +1,14 @@
+{
+    "$schema": "https://railway.com/railway.schema.json",
+    "build": {
+        "builder": "RAILPACK",
+        "buildCommand": "npm run build"
+    },
+    "deploy": {
+        "startCommand": "mkdir -p storage/app && touch storage/app/railway.sqlite && php artisan storage:link --force && php artisan migrate --force && php artisan db:seed --class=DepartmentSeeder --force && php artisan db:seed --class=WorkScheduleSeeder --force && php artisan db:seed --class=MissingEmployeeProfileSeeder --force && php artisan serve --host=0.0.0.0 --port=$PORT",
+        "healthcheckPath": "/up",
+        "healthcheckTimeout": 300,
+        "restartPolicyType": "ON_FAILURE",
+        "restartPolicyMaxRetries": 10
+    }
+}

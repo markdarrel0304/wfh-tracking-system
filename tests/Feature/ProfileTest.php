@@ -2,7 +2,10 @@
 
 namespace Tests\Feature;
 
+use App\Models\Attendance;
+use App\Models\Department;
 use App\Models\User;
+use App\Support\EmployeeProfileProvisioner;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Tests\TestCase;
 
@@ -61,9 +64,12 @@ class ProfileTest extends TestCase
         $this->assertNotNull($user->refresh()->email_verified_at);
     }
 
-    public function test_user_can_delete_their_account(): void
+    public function test_account_deactivation_preserves_employee_history(): void
     {
-        $user = User::factory()->create();
+        $department = Department::create(['name' => 'Engineering']);
+        $user = User::factory()->create(['role' => 'employee', 'department_id' => $department->id]);
+        $employee = app(EmployeeProfileProvisioner::class)->ensure($user);
+        $attendance = Attendance::create(['employee_id' => $employee->id, 'date' => today(), 'time_in' => '08:00:00', 'status' => 'present']);
 
         $response = $this
             ->actingAs($user)
@@ -76,10 +82,23 @@ class ProfileTest extends TestCase
             ->assertRedirect('/');
 
         $this->assertGuest();
-        $this->assertNull($user->fresh());
+        $this->assertFalse($user->fresh()->is_active);
+        $this->assertSame('inactive', $employee->fresh()->status);
+        $this->assertModelExists($attendance);
+        $this->assertDatabaseHas('audit_logs', ['user_id' => $user->id, 'event' => 'user.deactivated']);
     }
 
-    public function test_correct_password_must_be_provided_to_delete_account(): void
+    public function test_administrator_cannot_deactivate_their_own_account(): void
+    {
+        $admin = User::factory()->create(['role' => 'admin']);
+
+        $this->actingAs($admin)->delete('/profile', ['password' => 'password'])->assertForbidden();
+
+        $this->assertTrue($admin->fresh()->is_active);
+        $this->assertAuthenticatedAs($admin);
+    }
+
+    public function test_correct_password_must_be_provided_to_deactivate_account(): void
     {
         $user = User::factory()->create();
 

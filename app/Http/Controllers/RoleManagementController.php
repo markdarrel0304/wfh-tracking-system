@@ -39,7 +39,6 @@ class RoleManagementController extends Controller
                 'All Supervisor permissions',
                 'Manage users, roles, departments, schedules, and holidays',
                 'View company-wide attendance, WFH, and accomplishment reports',
-                'Export payroll and timekeeping information',
                 'View audit logs and manage account access',
             ],
         ],

@@ -242,6 +242,34 @@ class AttendanceControllerTest extends TestCase
         ]);
     }
 
+    public function test_attendance_actions_follow_the_approved_wfh_hours(): void
+    {
+        $user = User::factory()->create(['role' => 'employee']);
+        $employee = $this->createEmployeeFor($user);
+        WfhRequest::create([
+            'employee_id' => $employee->id, 'request_type' => 'Work From Home',
+            'date_from' => '2026-09-21', 'date_to' => '2026-09-21',
+            'start_time' => '09:00:00', 'end_time' => '18:00:00', 'reason' => 'Shifted hours', 'status' => 'approved',
+        ]);
+        Attendance::create(['employee_id' => $employee->id, 'date' => '2026-09-21', 'time_in' => '09:00:00', 'status' => 'present']);
+        $this->travelTo('2026-09-21 17:00:00');
+
+        $this->actingAs($user)->get(route('attendance.time-in-out'))->assertOk()
+            ->assertSee('6:00 PM')->assertSee('Early clock out')->assertDontSee('Clock out regular work');
+
+        $this->travelTo('2026-09-21 18:00:00');
+        $this->get(route('attendance.time-in-out'))->assertOk()
+            ->assertSee('Clock out regular work')->assertDontSee('Early clock out</button>', false);
+    }
+
+    public function test_obsolete_lunch_endpoints_are_not_available(): void
+    {
+        $user = User::factory()->create(['role' => 'employee']);
+
+        $this->actingAs($user)->patch('/attendance/lunch/start')->assertNotFound();
+        $this->patch('/attendance/lunch/end')->assertNotFound();
+    }
+
     private function createEmployeeFor(User $user): Employee
     {
         $department = Department::firstOrCreate(['name' => 'Information Technology']);

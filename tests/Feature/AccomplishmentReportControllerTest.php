@@ -6,6 +6,7 @@ use App\Models\AccomplishmentReport;
 use App\Models\DailyTask;
 use App\Models\Department;
 use App\Models\Employee;
+use App\Models\OutputAttachment;
 use App\Models\User;
 use App\Models\WorkSchedule;
 use App\Notifications\AccomplishmentReportReviewed;
@@ -15,11 +16,200 @@ use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Notification;
 use Illuminate\Support\Facades\Storage;
+use PHPUnit\Framework\Attributes\TestWith;
 use Tests\TestCase;
 
 class AccomplishmentReportControllerTest extends TestCase
 {
     use RefreshDatabase;
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+
+        Storage::fake('local');
+    }
+
+    public function test_employee_can_submit_only_a_date_and_document(): void
+    {
+        Storage::fake('local');
+        Notification::fake();
+        $user = User::factory()->create(['role' => 'employee']);
+        $employee = $this->createEmployeeFor($user);
+        $supervisor = User::factory()->create(['role' => 'supervisor']);
+
+        $this->actingAs($user)->postJson(route('accomplishments.reports.store'), [
+            'date' => '2026-09-21',
+            'attachments' => [UploadedFile::fake()->create('accomplishments.pdf', 100, 'application/pdf')],
+        ])->assertOk()->assertJsonPath('redirect', route('accomplishments.reports', ['date' => '2026-09-21']).'#history');
+
+        $report = $employee->accomplishmentReports()->sole();
+        $this->assertSame('Accomplishment report — September 21, 2026', $report->title);
+        $this->assertNotNull($report->submitted_at);
+        Storage::disk('local')->assertExists($report->outputAttachments()->sole()->file_path);
+        Notification::assertSentTo($supervisor, AccomplishmentReportSubmitted::class);
+    }
+
+    public function test_report_requires_a_new_document_even_when_summary_is_provided(): void
+    {
+        Notification::fake();
+        $user = User::factory()->create(['role' => 'employee']);
+        $this->createEmployeeFor($user);
+
+        $this->actingAs($user)->postJson(route('accomplishments.reports.store'), [
+            'date' => '2026-09-21', 'title' => 'Report', 'summary' => 'Completed work.',
+        ])->assertUnprocessable()->assertJsonValidationErrors('attachments');
+
+        $this->assertDatabaseCount('accomplishment_reports', 0);
+        Notification::assertNothingSent();
+    }
+
+    #[TestWith(['image.png', 'image/png', 100])]
+    #[TestWith(['large.pdf', 'application/pdf', 10241])]
+    #[TestWith(['empty.pdf', 'application/pdf', 0])]
+    #[TestWith(['disguised.exe', 'application/pdf', 100])]
+    public function test_invalid_report_documents_are_rejected(string $name, string $mime, int $size): void
+    {
+        Storage::fake('local');
+        Notification::fake();
+        $user = User::factory()->create(['role' => 'employee']);
+        $this->createEmployeeFor($user);
+
+        $this->actingAs($user)->postJson(route('accomplishments.reports.store'), [
+            'date' => '2026-09-21',
+            'attachments' => [UploadedFile::fake()->create($name, $size, $mime)],
+        ])->assertUnprocessable()->assertJsonValidationErrors('attachments.0');
+
+        $this->assertDatabaseCount('accomplishment_reports', 0);
+        Storage::disk('local')->assertEmpty();
+        Notification::assertNothingSent();
+    }
+
+    public function test_only_one_report_document_can_be_submitted_at_a_time(): void
+    {
+        $user = User::factory()->create(['role' => 'employee']);
+        $this->createEmployeeFor($user);
+
+        $this->actingAs($user)->postJson(route('accomplishments.reports.store'), [
+            'date' => '2026-09-21',
+            'attachments' => [
+                UploadedFile::fake()->create('first.pdf', 100, 'application/pdf'),
+                UploadedFile::fake()->create('second.pdf', 100, 'application/pdf'),
+            ],
+        ])->assertUnprocessable()->assertJsonValidationErrors('attachments');
+
+        $this->assertDatabaseCount('accomplishment_reports', 0);
+    }
+
+    public function test_employee_can_upload_a_revision_without_losing_the_previous_document(): void
+    {
+        Storage::fake('local');
+        Notification::fake();
+        $user = User::factory()->create(['role' => 'employee']);
+        $employee = $this->createEmployeeFor($user);
+        $report = $employee->accomplishmentReports()->create([
+            'date' => '2026-09-21', 'summary' => 'Original report.', 'status' => 'submitted',
+            'submitted_at' => now(), 'revision_requested_at' => now(), 'review_note' => 'Include totals.',
+        ]);
+        Storage::disk('local')->put('reports/original.pdf', 'original');
+        $report->outputAttachments()->create([
+            'file_path' => 'reports/original.pdf', 'file_name' => 'original.pdf',
+            'mime_type' => 'application/pdf', 'size_bytes' => 8, 'uploaded_at' => now(),
+        ]);
+
+        $this->actingAs($user)->postJson(route('accomplishments.reports.store'), [
+            'date' => '2026-09-21', 'accomplishment_report_id' => $report->id,
+            'attachments' => [UploadedFile::fake()->create('revised.pdf', 100, 'application/pdf')],
+        ])->assertOk();
+
+        $this->assertDatabaseCount('accomplishment_reports', 1);
+        $this->assertNull($report->fresh()->revision_requested_at);
+        $this->assertSame(2, $report->outputAttachments()->count());
+        Storage::disk('local')->assertExists('reports/original.pdf');
+    }
+
+    public function test_employee_cannot_upload_to_another_employees_report(): void
+    {
+        Storage::fake('local');
+        $user = User::factory()->create(['role' => 'employee']);
+        $this->createEmployeeFor($user);
+        $other = $this->createEmployeeFor(User::factory()->create(['role' => 'employee']));
+        $report = $other->accomplishmentReports()->create([
+            'date' => '2026-09-21', 'summary' => 'Private report.', 'status' => 'submitted',
+        ]);
+
+        $this->actingAs($user)->postJson(route('accomplishments.reports.store'), [
+            'date' => '2026-09-21', 'accomplishment_report_id' => $report->id,
+            'attachments' => [UploadedFile::fake()->create('report.pdf', 100, 'application/pdf')],
+        ])->assertNotFound();
+
+        Storage::disk('local')->assertEmpty();
+        $this->assertSame(0, $report->outputAttachments()->count());
+    }
+
+    public function test_a_revision_cannot_move_the_original_report_to_another_date(): void
+    {
+        Notification::fake();
+        $user = User::factory()->create(['role' => 'employee']);
+        $employee = $this->createEmployeeFor($user);
+        $report = $employee->accomplishmentReports()->create([
+            'date' => '2026-09-21', 'summary' => 'Original report.', 'status' => 'submitted',
+            'submitted_at' => now(), 'revision_requested_at' => now(), 'review_note' => 'Include totals.',
+        ]);
+
+        $this->actingAs($user)->postJson(route('accomplishments.reports.store'), [
+            'date' => '2026-09-22', 'accomplishment_report_id' => $report->id,
+            'attachments' => [UploadedFile::fake()->create('revision.pdf', 100, 'application/pdf')],
+        ])->assertUnprocessable()->assertJsonValidationErrors('date');
+
+        $this->assertSame('2026-09-21', $report->fresh()->date->toDateString());
+        $this->assertNotNull($report->fresh()->revision_requested_at);
+        Storage::disk('local')->assertEmpty();
+        Notification::assertNothingSent();
+    }
+
+    public function test_report_history_includes_previous_dates_and_only_the_current_employees_reports(): void
+    {
+        $user = User::factory()->create(['role' => 'employee']);
+        $employee = $this->createEmployeeFor($user);
+        $other = $this->createEmployeeFor(User::factory()->create(['role' => 'employee']));
+        $employee->accomplishmentReports()->create([
+            'date' => '2026-09-20', 'title' => 'Previous workday report', 'summary' => 'Done.', 'status' => 'submitted',
+        ]);
+        $other->accomplishmentReports()->create([
+            'date' => '2026-09-20', 'title' => 'Other employee private report', 'summary' => 'Done.', 'status' => 'submitted',
+        ]);
+
+        $this->actingAs($user)->get(route('accomplishments.reports'))
+            ->assertSee('Previous workday report')
+            ->assertDontSee('Other employee private report');
+    }
+
+    public function test_a_failed_attachment_save_rolls_back_the_report_and_removes_the_uploaded_file(): void
+    {
+        Notification::fake();
+        $user = User::factory()->create(['role' => 'employee']);
+        $this->createEmployeeFor($user);
+        OutputAttachment::creating(function (): never {
+            throw new \RuntimeException('Attachment save failed.');
+        });
+        $this->withoutExceptionHandling();
+
+        try {
+            $this->actingAs($user)->post(route('accomplishments.reports.store'), [
+                'date' => '2026-09-21',
+                'attachments' => [UploadedFile::fake()->create('report.pdf', 100, 'application/pdf')],
+            ]);
+            $this->fail('The attachment save failure must be reported.');
+        } catch (\RuntimeException $exception) {
+            $this->assertSame('Attachment save failed.', $exception->getMessage());
+        }
+
+        $this->assertDatabaseCount('accomplishment_reports', 0);
+        $this->assertDatabaseCount('output_attachments', 0);
+        Storage::disk('local')->assertEmpty();
+        Notification::assertNothingSent();
+    }
 
     public function test_employee_can_submit_a_daily_accomplishment_report(): void
     {
@@ -32,6 +222,7 @@ class AccomplishmentReportControllerTest extends TestCase
 
         $this->actingAs($user)
             ->post(route('accomplishments.reports.store'), [
+                'attachments' => [UploadedFile::fake()->create('report.pdf', 100, 'application/pdf')],
                 'date' => '2026-09-21',
                 'daily_task_id' => $task->id,
                 'summary' => 'Completed the daily task workflow and verified the approval path.',
@@ -58,6 +249,7 @@ class AccomplishmentReportControllerTest extends TestCase
 
         $this->actingAs($user)
             ->post(route('accomplishments.reports.store'), [
+                'attachments' => [UploadedFile::fake()->create('report.pdf', 100, 'application/pdf')],
                 'date' => '2026-09-21',
                 'title' => 'Finished attendance report module',
                 'category' => 'development',
@@ -84,8 +276,8 @@ class AccomplishmentReportControllerTest extends TestCase
         $this->actingAs($user)
             ->get(route('accomplishments.reports', ['date' => '2026-09-21']))
             ->assertOk()
-            ->assertSee('What did you accomplish?')
-            ->assertSee('Save draft')
+            ->assertSee('Upload your completed report')
+            ->assertSee('Submit Report')
             ->assertDontSee('Create a task');
     }
 
@@ -121,6 +313,7 @@ class AccomplishmentReportControllerTest extends TestCase
 
         $this->actingAs($user)
             ->post(route('accomplishments.reports.store'), [
+                'attachments' => [UploadedFile::fake()->create('report.pdf', 100, 'application/pdf')],
                 'date' => '2026-09-21',
                 'daily_task_id' => $task->id,
                 'summary' => 'Draft notes for the completed daily task.',
@@ -160,6 +353,7 @@ class AccomplishmentReportControllerTest extends TestCase
 
         $this->actingAs($user)
             ->post(route('accomplishments.reports.store'), [
+                'attachments' => [UploadedFile::fake()->create('report.pdf', 100, 'application/pdf')],
                 'date' => '2026-09-21',
                 'daily_task_id' => $task->id,
                 'summary' => 'Updated report with final accomplishments.',
@@ -196,6 +390,7 @@ class AccomplishmentReportControllerTest extends TestCase
 
         $this->actingAs($user)
             ->post(route('accomplishments.reports.store'), [
+                'attachments' => [UploadedFile::fake()->create('report.pdf', 100, 'application/pdf')],
                 'date' => '2026-09-21',
                 'daily_task_id' => $task->id,
                 'summary' => 'Corrected report with complete information.',
@@ -280,6 +475,7 @@ class AccomplishmentReportControllerTest extends TestCase
         foreach ([$firstTask, $secondTask] as $task) {
             $this->actingAs($user)
                 ->post(route('accomplishments.reports.store'), [
+                    'attachments' => [UploadedFile::fake()->create('report.pdf', 100, 'application/pdf')],
                     'date' => '2026-09-21',
                     'daily_task_id' => $task->id,
                     'summary' => 'Completed '.$task->title.'.',
@@ -298,6 +494,7 @@ class AccomplishmentReportControllerTest extends TestCase
 
         $this->actingAs($user)
             ->post(route('accomplishments.reports.store'), [
+                'attachments' => [UploadedFile::fake()->create('report.pdf', 100, 'application/pdf')],
                 'date' => '2026-09-21',
                 'summary' => 'This report should not be stored.',
             ])
@@ -405,13 +602,13 @@ class AccomplishmentReportControllerTest extends TestCase
         $this->actingAs($user)
             ->get(route('accomplishments.reports', ['date' => '2026-09-21']))
             ->assertOk()
-            ->assertSee('Changes requested');
+            ->assertSee('Needs changes');
 
         $this->get(route('accomplishments.reports', ['date' => '2026-09-21', 'edit' => $report->id]))
             ->assertOk()
-            ->assertSee('Changes requested')
+            ->assertSee('Needs changes')
             ->assertSee('Please attach the final screenshot.')
-            ->assertSee('Update and submit');
+            ->assertSee('Submit Revised Report');
     }
 
     public function test_revision_request_requires_a_supervisor_note(): void

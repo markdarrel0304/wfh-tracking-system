@@ -9,7 +9,6 @@ use App\Http\Controllers\AuditLogController;
 use App\Http\Controllers\DepartmentManagementController;
 use App\Http\Controllers\EmployeeController;
 use App\Http\Controllers\HolidayManagementController;
-use App\Http\Controllers\NavigationModeController;
 use App\Http\Controllers\NotificationController;
 use App\Http\Controllers\OutputAttachmentController;
 use App\Http\Controllers\ProfileController;
@@ -77,21 +76,31 @@ Route::get('/dashboard', function () {
         $myWfhRequests = $employee ? WfhRequest::where('employee_id', $employee->id)->count() : 0;
         $myAttendance = $employee ? Attendance::where('employee_id', $employee->id)->count() : 0;
         $todayStatus = 'Not Clocked In';
+        $todayRecord = null;
+        $recentRequests = collect();
+        $calendarRequests = collect();
+        $pendingRequestCount = 0;
+        $dashboardNotifications = $user->notifications()->latest()->limit(3)->get();
 
         if ($employee) {
+            $recentRequests = WfhRequest::where('employee_id', $employee->id)->latest()->limit(3)->get();
+            $calendarRequests = WfhRequest::where('employee_id', $employee->id)
+                ->where('status', 'approved')
+                ->whereDate('date_from', '<=', today()->endOfMonth()->endOfWeek())
+                ->whereDate('date_to', '>=', today()->startOfMonth()->startOfWeek())
+                ->get();
+            $pendingRequestCount = WfhRequest::where('employee_id', $employee->id)->where('status', 'pending')->count();
             $todayRecord = Attendance::where('employee_id', $employee->id)->whereDate('date', today())->first();
             if ($todayRecord) {
                 $todayStatus = $todayRecord->time_out ? 'Clocked Out' : 'Clocked In';
             }
         }
 
-        return view('dashboard.index', compact('myWfhRequests', 'myAttendance', 'todayStatus'));
+        return view('dashboard.index', compact('myWfhRequests', 'myAttendance', 'todayStatus', 'todayRecord', 'recentRequests', 'calendarRequests', 'pendingRequestCount', 'dashboardNotifications'));
     }
 })->middleware('auth')->name('dashboard');
 
 Route::middleware('auth')->group(function () {
-    Route::patch('/navigation-mode', [NavigationModeController::class, 'update'])->name('navigation-mode.update');
-
     Route::get('/profile', [ProfileController::class, 'edit'])->name('profile.edit');
     Route::patch('/profile', [ProfileController::class, 'update'])->name('profile.update');
     Route::delete('/profile', [ProfileController::class, 'destroy'])->name('profile.destroy');
@@ -99,7 +108,8 @@ Route::middleware('auth')->group(function () {
     // Employees
     Route::get('/employees', [EmployeeController::class, 'index'])->name('employees.index');
     Route::get('/employees/{employee}', [EmployeeController::class, 'show'])->name('employees.profile');
-    Route::patch('/employees/{employee}', [EmployeeController::class, 'update'])->name('employees.profile');
+    Route::patch('/employees/{employee}', [EmployeeController::class, 'update'])->name('employees.update');
+    Route::patch('/employees/{employee}/deactivate', [EmployeeController::class, 'deactivate'])->name('employees.deactivate');
     Route::get('/my-profile', [EmployeeController::class, 'myProfile'])->name('my-profile');
     Route::patch('/my-profile', [EmployeeController::class, 'updateMyProfile'])->name('my-profile.update');
     Route::post('/my-profile/change-password', [EmployeeController::class, 'changePassword'])->name('my-profile.change-password');
@@ -116,14 +126,13 @@ Route::middleware('auth')->group(function () {
         Route::get('/approval', [WfhRequestController::class, 'approval'])->name('approval');
         Route::get('/approval/{wfhRequest}', [WfhRequestController::class, 'review'])->name('approval.review');
         Route::patch('/requests/{wfhRequest}/approval', [WfhRequestController::class, 'updateApproval'])->name('requests.approval');
+        Route::patch('/requests/{wfhRequest}/schedule', [WfhRequestController::class, 'reschedule'])->name('requests.reschedule');
         Route::get('/calendar', [WfhRequestController::class, 'calendar'])->name('calendar');
     });
 
     // Attendance
     Route::get('/attendance/time-in-out', [AttendanceController::class, 'index'])->name('attendance.time-in-out');
     Route::post('/attendance/time-in', [AttendanceController::class, 'timeIn'])->name('attendance.time-in');
-    Route::patch('/attendance/lunch/start', [AttendanceController::class, 'startLunch'])->name('attendance.lunch.start');
-    Route::patch('/attendance/lunch/end', [AttendanceController::class, 'endLunch'])->name('attendance.lunch.end');
     Route::patch('/attendance/time-out', [AttendanceController::class, 'timeOut'])->name('attendance.time-out');
     Route::patch('/attendance/time-out-early', [AttendanceController::class, 'earlyTimeOut'])->name('attendance.time-out-early');
     Route::patch('/attendance/overtime/start', [AttendanceController::class, 'startOvertime'])->name('attendance.overtime.start');
@@ -160,10 +169,6 @@ Route::middleware('auth')->group(function () {
     Route::get('/reports/accomplishments', [AccomplishmentReportSummaryController::class, 'index'])->name('reports.accomplishments');
     Route::get('/reports/accomplishments/export', [AccomplishmentReportSummaryController::class, 'export'])->name('reports.accomplishments.export');
     Route::get('/reports/accomplishments/{employee}', [AccomplishmentReportSummaryController::class, 'show'])->name('reports.accomplishments.employee');
-    Route::get('/reports/payroll', function () {
-        return view('reports.payroll');
-    })->name('reports.payroll');
-
     // Administration
     Route::get('/admin/users', [UserManagementController::class, 'index'])->name('admin.users');
     Route::post('/admin/users', [UserManagementController::class, 'store'])->name('admin.users.store');

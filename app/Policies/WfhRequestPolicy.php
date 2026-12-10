@@ -39,6 +39,11 @@ class WfhRequestPolicy
         return false;
     }
 
+    public function reschedule(User $user, WfhRequest $wfhRequest): bool
+    {
+        return $user->role === 'admin';
+    }
+
     /**
      * Determine whether the user can approve or reject a pending request.
      */

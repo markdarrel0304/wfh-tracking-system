@@ -162,7 +162,7 @@ class AttendanceCorrectionController extends Controller
     {
         Gate::authorize('approve', $attendanceCorrection);
 
-        $approver = $this->employeeForCurrentUser();
+        $approver = $request->user()->employee;
 
         $reviewedCorrection = DB::transaction(function () use ($attendanceCorrection, $request, $approver): AttendanceCorrection {
             $correction = AttendanceCorrection::query()->lockForUpdate()->findOrFail($attendanceCorrection->id);
@@ -187,6 +187,7 @@ class AttendanceCorrectionController extends Controller
                 $attendance->update([
                     'time_in' => $timeIn,
                     'time_out' => $timeOut,
+                    'early_out' => $timeOut !== null && $timeOut < $attendance->employee->workdayHoursFor($attendance->date)['time_out'],
                     'status' => $timeIn ? $this->statusForTimeIn($attendance->employee, $attendance->date, $timeIn) : $attendance->status,
                 ]);
             }
@@ -194,7 +195,8 @@ class AttendanceCorrectionController extends Controller
             $correction->update([
                 'status' => $decision['status'],
                 'remarks' => $decision['remarks'] ?? null,
-                'approver_id' => $approver->id,
+                'approver_id' => $approver?->id,
+                'reviewed_by_user_id' => $request->user()->id,
                 'reviewed_at' => now(),
             ]);
 
@@ -241,8 +243,7 @@ class AttendanceCorrectionController extends Controller
 
     private function statusForTimeIn(Employee $employee, Carbon $date, string $timeIn): string
     {
-        $employee->loadMissing('workSchedule');
-        $scheduledTimeIn = $employee->workSchedule?->time_in;
+        $scheduledTimeIn = $employee->workdayHoursFor($date)['time_in'];
 
         if (! $scheduledTimeIn) {
             return 'present';

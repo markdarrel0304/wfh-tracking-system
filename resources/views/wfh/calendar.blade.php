@@ -18,7 +18,7 @@ $statusColors = [
     <div class="mx-auto max-w-6xl space-y-6 pb-8">
         <header class="flex flex-col gap-4 border-b border-slate-200 pb-6 sm:flex-row sm:items-end sm:justify-between">
             <div>
-                <p class="text-sm font-semibold uppercase tracking-wider text-blue-600">Remote work</p>
+                <p class="text-sm font-semibold uppercase tracking-wider text-blue-600">Work from home</p>
                 <h1 class="mt-2 text-3xl font-bold tracking-tight text-slate-900">WFH calendar</h1>
                 <p class="mt-2 text-sm text-slate-600">See your submitted work-from-home requests across the month.</p>
             </div>

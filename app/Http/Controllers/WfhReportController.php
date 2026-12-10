@@ -179,7 +179,7 @@ class WfhReportController extends Controller
         });
 
         $guidelineWeeks = collect($weeklyDays)
-            ->filter(fn (array $days): bool => count($days) > 3)
+            ->filter(fn (array $days): bool => count($days) > WfhRequest::WEEKLY_DAY_LIMIT)
             ->count();
 
         return [

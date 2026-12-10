@@ -7,17 +7,21 @@ use App\Http\Requests\RequestAccomplishmentReportRevisionRequest;
 use App\Http\Requests\ReviewAccomplishmentReportRequest;
 use App\Http\Requests\StoreAccomplishmentReportRequest;
 use App\Models\AccomplishmentReport;
+use App\Models\DailyTask;
 use App\Models\Employee;
 use App\Models\User;
 use App\Notifications\AccomplishmentReportReviewed;
 use App\Notifications\AccomplishmentReportRevisionRequested;
 use App\Notifications\AccomplishmentReportSubmitted;
 use Carbon\Carbon;
+use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Gate;
+use Illuminate\Support\Facades\Storage;
+use Illuminate\Validation\ValidationException;
 use Illuminate\View\View;
 
 class AccomplishmentReportController extends Controller
@@ -27,14 +31,17 @@ class AccomplishmentReportController extends Controller
         $employee = $this->employeeForCurrentUser();
         Gate::authorize('viewAny', AccomplishmentReport::class);
 
+        $filters = $request->validate(['date' => ['nullable', 'date'], 'edit' => ['nullable', 'integer']]);
         $selectedDate = $request->filled('date')
-            ? Carbon::parse($request->input('date'))->startOfDay()
+            ? Carbon::parse($filters['date'])->startOfDay()
             : today();
         $dayReports = $employee->accomplishmentReports()
             ->with(['dailyTask', 'outputAttachments'])
-            ->whereDate('date', $selectedDate)
+            ->when($request->filled('date'), fn ($query) => $query->whereDate('date', $selectedDate))
+            ->latest('date')
             ->latest()
-            ->get();
+            ->paginate(10)
+            ->withQueryString();
         $editingReport = null;
 
         if ($request->filled('edit')) {
@@ -58,7 +65,7 @@ class AccomplishmentReportController extends Controller
         ]);
     }
 
-    public function store(StoreAccomplishmentReportRequest $request, AuditLogger $auditLogger): RedirectResponse
+    public function store(StoreAccomplishmentReportRequest $request, AuditLogger $auditLogger): RedirectResponse|JsonResponse
     {
         $employee = $this->employeeForCurrentUser();
         Gate::authorize('create', AccomplishmentReport::class);
@@ -67,67 +74,86 @@ class AccomplishmentReportController extends Controller
         $files = $request->file('attachments', []);
         $isSubmitting = ($data['submission_action'] ?? 'submit') === 'submit';
 
-        $savedReport = DB::transaction(function () use ($employee, $data, $files, $isSubmitting): AccomplishmentReport {
-            $task = null;
-            if (isset($data['daily_task_id'])) {
-                $task = $employee->dailyTasks()
-                    ->lockForUpdate()
-                    ->findOrFail($data['daily_task_id']);
+        $storedPaths = [];
 
-                if (! $task->date->isSameDay(Carbon::parse($data['date'])) || $task->status !== 'done') {
-                    abort(422, 'Complete the selected task before submitting its accomplishment.');
+        try {
+            $savedReport = DB::transaction(function () use ($employee, $data, $files, $isSubmitting, &$storedPaths): AccomplishmentReport {
+                $task = null;
+                if (isset($data['daily_task_id'])) {
+                    $task = $employee->dailyTasks()
+                        ->lockForUpdate()
+                        ->findOrFail($data['daily_task_id']);
+
+                    if (! $task->date->isSameDay(Carbon::parse($data['date'])) || $task->status !== 'done') {
+                        abort(422, 'Complete the selected task before submitting its accomplishment.');
+                    }
                 }
-            }
 
-            $report = isset($data['accomplishment_report_id'])
-                ? $employee->accomplishmentReports()->lockForUpdate()->findOrFail($data['accomplishment_report_id'])
-                : ($task ? AccomplishmentReport::query()->where('daily_task_id', $task->id)->first() : null);
+                $report = isset($data['accomplishment_report_id'])
+                    ? $employee->accomplishmentReports()->lockForUpdate()->findOrFail($data['accomplishment_report_id'])
+                    : ($task ? AccomplishmentReport::query()->where('daily_task_id', $task->id)->first() : null);
 
-            if ($report) {
-                Gate::authorize('update', $report);
-            }
-            $reportData = [
-                'date' => $data['date'],
-                'title' => $data['title'] ?? $task?->title,
-                'category' => $data['category'] ?? null,
-                'progress_status' => $data['progress_status'] ?? 'completed',
-                'summary' => $data['summary'],
-                'blockers' => $data['blockers'] ?? null,
-                'next_steps' => $data['next_steps'] ?? null,
-                'status' => 'submitted',
-                'submitted_at' => $isSubmitting ? now() : null,
-                'reviewed_by' => null,
-                'reviewed_at' => null,
-                'review_note' => null,
-                'revision_requested_at' => null,
-            ];
+                if ($report) {
+                    Gate::authorize('update', $report);
 
-            if ($report) {
-                $report->update($reportData);
-            } else {
-                $report = AccomplishmentReport::query()->create([
-                    ...$reportData,
-                    'employee_id' => $employee->id,
-                    'daily_task_id' => $task?->id,
-                ]);
-            }
+                    if (! $report->date->isSameDay(Carbon::parse($data['date']))) {
+                        throw ValidationException::withMessages(['date' => 'Keep the original report date when uploading a revised report.']);
+                    }
+                }
+                $reportData = [
+                    'date' => $data['date'],
+                    'title' => $data['title'] ?? $report?->title ?? $task?->title ?? 'Accomplishment report — '.Carbon::parse($data['date'])->format('F j, Y'),
+                    'category' => $data['category'] ?? $report?->category,
+                    'progress_status' => $data['progress_status'] ?? $report?->progress_status ?? 'completed',
+                    'summary' => $data['summary'] ?? $report?->summary ?? 'See the uploaded accomplishment report for details.',
+                    'blockers' => $data['blockers'] ?? $report?->blockers,
+                    'next_steps' => $data['next_steps'] ?? $report?->next_steps,
+                    'status' => 'submitted',
+                    'submitted_at' => $isSubmitting ? now() : null,
+                    'reviewed_by' => null,
+                    'reviewed_by_user_id' => null,
+                    'reviewed_at' => null,
+                    'review_note' => null,
+                    'revision_requested_at' => null,
+                ];
 
-            foreach ($files as $file) {
-                $fileName = basename(str_replace('\\', '/', $file->getClientOriginalName()));
-                $path = $file->store('output_attachments/'.$report->id, 'local');
+                if ($report) {
+                    $report->update($reportData);
+                } else {
+                    $report = AccomplishmentReport::query()->create([
+                        ...$reportData,
+                        'employee_id' => $employee->id,
+                        'daily_task_id' => $task?->id,
+                    ]);
+                }
 
-                $report->outputAttachments()->create([
-                    'daily_task_id' => $task?->id,
-                    'file_path' => $path,
-                    'file_name' => $fileName,
-                    'mime_type' => $file->getMimeType(),
-                    'size_bytes' => $file->getSize(),
-                    'uploaded_at' => now(),
-                ]);
-            }
+                foreach ($files as $file) {
+                    $fileName = basename(str_replace('\\', '/', $file->getClientOriginalName()));
+                    $path = $file->store('output_attachments/'.$report->id, 'local');
 
-            return $report;
-        });
+                    if ($path === false) {
+                        throw new \RuntimeException('The report document could not be stored.');
+                    }
+
+                    $storedPaths[] = $path;
+
+                    $report->outputAttachments()->create([
+                        'daily_task_id' => $task?->id,
+                        'file_path' => $path,
+                        'file_name' => $fileName,
+                        'mime_type' => $file->getMimeType(),
+                        'size_bytes' => $file->getSize(),
+                        'uploaded_at' => now(),
+                    ]);
+                }
+
+                return $report;
+            });
+        } catch (\Throwable $exception) {
+            Storage::disk('local')->delete($storedPaths);
+
+            throw $exception;
+        }
 
         if ($isSubmitting) {
             $auditLogger->record(
@@ -154,10 +180,18 @@ class AccomplishmentReportController extends Controller
                 ->each(fn (User $user): mixed => $user->notify(new AccomplishmentReportSubmitted($savedReport)));
         }
 
-        return redirect()->to(route('accomplishments.reports', ['date' => $data['date']]).'#history')
-            ->with('report_success', $isSubmitting
+        $redirect = route('accomplishments.reports', ['date' => $data['date']]).'#history';
+        $message = $isSubmitting
                 ? 'Your accomplishment was submitted for review with '.count($files).' attachment(s).'
-                : 'Your accomplishment draft was saved. You can submit it for review when it is ready.');
+                : 'Your accomplishment draft was saved. You can submit it for review when it is ready.';
+
+        if ($request->expectsJson()) {
+            $request->session()->flash('report_success', $message);
+
+            return response()->json(['redirect' => $redirect, 'message' => $message]);
+        }
+
+        return redirect()->to($redirect)->with('report_success', $message);
     }
 
     public function approval(): View
@@ -173,7 +207,7 @@ class AccomplishmentReportController extends Controller
             ->oldest('submitted_at')
             ->get();
         $recentReviews = AccomplishmentReport::query()
-            ->with(['employee.user', 'reviewer.user', 'dailyTask', 'outputAttachments.dailyTask'])
+            ->with(['employee.user', 'reviewer.user', 'reviewerUser', 'dailyTask', 'outputAttachments.dailyTask'])
             ->where('status', 'reviewed')
             ->latest('reviewed_at')
             ->limit(8)
@@ -190,10 +224,10 @@ class AccomplishmentReportController extends Controller
     {
         Gate::authorize('approve', $accomplishmentReport);
 
-        $approver = $this->employeeForCurrentUser();
+        $approver = $request->user()->employee;
         $reviewData = $request->validated();
 
-        DB::transaction(function () use ($accomplishmentReport, $approver, $reviewData): void {
+        DB::transaction(function () use ($accomplishmentReport, $approver, $reviewData, $request): void {
             $report = AccomplishmentReport::query()
                 ->lockForUpdate()
                 ->findOrFail($accomplishmentReport->id);
@@ -204,7 +238,8 @@ class AccomplishmentReportController extends Controller
 
             $report->update([
                 'status' => 'reviewed',
-                'reviewed_by' => $approver->id,
+                'reviewed_by' => $approver?->id,
+                'reviewed_by_user_id' => $request->user()->id,
                 'reviewed_at' => now(),
                 'review_note' => $reviewData['review_note'] ?? null,
                 'revision_requested_at' => null,

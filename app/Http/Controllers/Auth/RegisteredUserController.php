@@ -21,6 +21,8 @@ class RegisteredUserController extends Controller
      */
     public function create(): View
     {
+        abort_unless(config('app.registration_enabled'), 404);
+
         return view('auth.register');
     }
 
@@ -31,12 +33,13 @@ class RegisteredUserController extends Controller
      */
     public function store(Request $request): RedirectResponse
     {
+        abort_unless(config('app.registration_enabled'), 404);
+
         $request->validate([
             'name' => ['required', 'string', 'max:255'],
             'email' => ['required', 'string', 'lowercase', 'email', 'max:255', 'unique:'.User::class],
             'password' => ['required', 'confirmed', Rules\Password::defaults()],
             'department_id' => ['required', 'exists:departments,id'],
-            'role' => ['required', 'in:employee,supervisor,admin'],
         ]);
 
         $user = User::create([
@@ -44,7 +47,7 @@ class RegisteredUserController extends Controller
             'email' => $request->email,
             'password' => Hash::make($request->password),
             'department_id' => $request->department_id,
-            'role' => $request->role,
+            'role' => 'employee',
         ]);
 
         // Create employee record
@@ -53,13 +56,6 @@ class RegisteredUserController extends Controller
         $middleName = $nameParts[1] ?? null;
         $lastName = $nameParts[2] ?? ($nameParts[1] ?? '');
 
-        // Map role to position
-        $positionMap = [
-            'employee' => 'Employee',
-            'supervisor' => 'Supervisor',
-            'admin' => 'Administrator',
-        ];
-
         Employee::create([
             'user_id' => $user->id,
             'employee_number' => 'EMP-'.str_pad($user->id, 3, '0', STR_PAD_LEFT),
@@ -67,7 +63,7 @@ class RegisteredUserController extends Controller
             'middle_name' => $middleName,
             'last_name' => $lastName,
             'department_id' => $request->department_id,
-            'position' => $positionMap[$request->role] ?? 'Employee',
+            'position' => 'Employee',
             'date_hired' => now(),
             'status' => 'active',
         ]);

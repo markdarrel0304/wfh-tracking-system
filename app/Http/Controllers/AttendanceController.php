@@ -18,10 +18,11 @@ class AttendanceController extends Controller
         $employee->loadMissing('workSchedule', 'workScheduleAssignments.workSchedule');
         $activeWfhRequest = $employee->approvedWfhRequestFor(today());
         $schedule = $employee->effectiveWorkScheduleFor(today());
+        $workdayHours = $employee->workdayHoursFor(today());
         $todayAttendance = $employee->attendance()->with('wfhRequest')->whereDate('date', today())->first();
         $recentAttendance = $employee->attendance()->with('wfhRequest')->latest('date')->limit(5)->get();
 
-        return view('attendance.time-in-out', compact('employee', 'activeWfhRequest', 'schedule', 'todayAttendance', 'recentAttendance'));
+        return view('attendance.time-in-out', compact('employee', 'activeWfhRequest', 'schedule', 'workdayHours', 'todayAttendance', 'recentAttendance'));
     }
 
     public function timeIn(Request $request, AuditLogger $auditLogger): RedirectResponse
@@ -244,8 +245,7 @@ class AttendanceController extends Controller
 
     private function statusForClockIn(Employee $employee, Carbon $clockInTime): string
     {
-        $scheduledTimeIn = $employee->approvedWfhRequestFor($clockInTime)?->start_time
-            ?? $employee->effectiveWorkScheduleFor($clockInTime)?->time_in;
+        $scheduledTimeIn = $employee->workdayHoursFor($clockInTime)['time_in'];
 
         if (! $scheduledTimeIn) {
             return 'present';
@@ -263,17 +263,7 @@ class AttendanceController extends Controller
 
     private function scheduleTime(Employee $employee, string $field, string $fallback): Carbon
     {
-        $wfhRequest = $employee->approvedWfhRequestFor(today());
-
-        if ($field === 'overtime_start' && $wfhRequest?->end_time) {
-            return Carbon::parse(today()->toDateString().' '.$wfhRequest->end_time)->addMinutes(30);
-        }
-
-        $time = match ($field) {
-            'time_in' => $wfhRequest?->start_time,
-            'time_out' => $wfhRequest?->end_time,
-            default => null,
-        } ?? $employee->effectiveWorkScheduleFor(today())?->{$field} ?? $fallback;
+        $time = $employee->workdayHoursFor(today())[$field] ?? $fallback;
 
         return Carbon::parse(today()->toDateString().' '.$time);
     }

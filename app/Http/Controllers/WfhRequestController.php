@@ -3,15 +3,21 @@
 namespace App\Http\Controllers;
 
 use App\AuditLogger;
+use App\Models\Attendance;
+use App\Models\AuditLog;
+use App\Models\Employee;
 use App\Models\User;
 use App\Models\WfhRequest;
+use App\Notifications\WfhRequestRescheduled;
 use App\Notifications\WfhRequestReviewed;
 use App\Notifications\WfhRequestSubmitted;
 use Carbon\Carbon;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\Facades\Storage;
+use Illuminate\Validation\ValidationException;
 use Illuminate\View\View;
 use Symfony\Component\HttpFoundation\StreamedResponse;
 
@@ -34,24 +40,20 @@ class WfhRequestController extends Controller
         return view('wfh.my-requests', compact('requests', 'total', 'approved', 'pending', 'rejected'));
     }
 
-    public function calendar(Request $request): View
+    public function calendar(Request $request): RedirectResponse
     {
         $employee = auth()->user()->employee;
         if (! $employee) {
             abort(404, 'Employee profile not found');
         }
 
-        $year = $request->integer('year', now()->year);
-        $month = $request->integer('month', now()->month);
-        $calendarMonth = Carbon::create($year, $month, 1);
+        $filters = $request->validate([
+            'year' => ['nullable', 'integer', 'between:2000,2100'],
+            'month' => ['nullable', 'integer', 'between:1,12'],
+            'date' => ['nullable', 'date'],
+        ]);
 
-        $requests = $employee->wfhRequests()
-            ->whereDate('date_from', '<=', $calendarMonth->copy()->endOfMonth())
-            ->whereDate('date_to', '>=', $calendarMonth->copy()->startOfMonth())
-            ->orderBy('date_from')
-            ->get();
-
-        return view('wfh.calendar', compact('calendarMonth', 'requests'));
+        return redirect()->route('my-work-schedule', $filters);
     }
 
     public function create(): View
@@ -63,12 +65,19 @@ class WfhRequestController extends Controller
             abort(404, 'Employee profile not found');
         }
 
-        $year = request()->get('year', Carbon::now()->year);
-        $month = request()->get('month', Carbon::now()->month);
+        $filters = request()->validate([
+            'date' => ['nullable', 'date_format:Y-m-d'],
+            'year' => ['nullable', 'integer', 'between:2000,2100'],
+            'month' => ['nullable', 'integer', 'between:1,12'],
+        ]);
+        $requestedDate = $filters['date'] ?? '';
+        $requestedDay = $requestedDate ? Carbon::parse($requestedDate) : today();
+        $year = $filters['year'] ?? $requestedDay->year;
+        $month = $filters['month'] ?? $requestedDay->month;
 
         $carbon = Carbon::create($year, $month, 1);
         $daysInMonth = $carbon->daysInMonth;
-        $firstDay = $carbon->dayOfWeekIso;
+        $firstDay = $carbon->dayOfWeek;
         $today = Carbon::now();
 
         $calendarDays = [];
@@ -76,7 +85,7 @@ class WfhRequestController extends Controller
 
         // Previous month days
         $prevMonth = $carbon->copy()->subMonth();
-        for ($i = $firstDay === 7 ? 0 : $firstDay - 1; $i > 0; $i--) {
+        for ($i = $firstDay; $i > 0; $i--) {
             $calendarDays[] = [
                 'day' => $prevMonth->daysInMonth - $i + 1,
                 'date' => $prevMonth->copy()->day($prevMonth->daysInMonth - $i + 1)->format('Y-m-d'),
@@ -100,8 +109,7 @@ class WfhRequestController extends Controller
         }
 
         // Next month days
-        $totalCells = ($firstDay === 7 ? 0 : $firstDay - 1) + $daysInMonth;
-        $remainingDays = 42 - $totalCells;
+        $remainingDays = 42 - count($calendarDays);
         for ($day = 1; $day <= $remainingDays; $day++) {
             $calendarDays[] = [
                 'day' => $day,
@@ -112,7 +120,9 @@ class WfhRequestController extends Controller
             ];
         }
 
-        return view('wfh.create-request', compact('employee', 'year', 'month', 'calendarDays'));
+        $isFirstRequest = ! $employee->wfhRequests()->exists();
+
+        return view('wfh.create-request', compact('employee', 'year', 'month', 'calendarDays', 'isFirstRequest', 'requestedDate'));
     }
 
     public function store(Request $request, AuditLogger $auditLogger): RedirectResponse
@@ -125,47 +135,33 @@ class WfhRequestController extends Controller
         }
 
         $data = $request->validate([
-            'request_type' => ['required', 'string', 'max:255'],
+            'request_type' => ['sometimes', 'required', 'in:Work From Home'],
             'date_from' => ['required', 'date'],
-            'date_to' => ['required', 'date', 'after_or_equal:date_from'],
-            'start_time' => ['required'],
-            'end_time' => ['required', 'after:start_time'],
+            'date_to' => ['sometimes', 'required', 'date', 'same:date_from'],
+            'start_time' => ['required', 'date_format:H:i'],
+            'end_time' => ['required', 'date_format:H:i', 'after:start_time'],
             'reason' => ['required', 'string', 'max:500'],
             'supporting_document' => ['nullable', 'file', 'mimes:pdf,doc,docx,jpg,jpeg,png', 'max:2048'],
         ]);
 
-        $hasOverlappingRequest = $employee->wfhRequests()
-            ->whereIn('status', ['pending', 'approved'])
-            ->whereDate('date_from', '<=', $data['date_to'])
-            ->whereDate('date_to', '>=', $data['date_from'])
-            ->exists();
-
-        if ($hasOverlappingRequest) {
-            return back()
-                ->withInput()
-                ->withErrors(['date_from' => 'You already have a pending or approved WFH request that overlaps these dates.']);
-        }
-
+        $data['request_type'] = 'Work From Home';
+        $data['date_from'] = Carbon::parse($data['date_from'])->toDateString();
+        $data['date_to'] = $data['date_from'];
         unset($data['supporting_document']);
+        $data['start_time'] .= ':00';
+        $data['end_time'] .= ':00';
 
-        // Format time if provided
-        if ($request->filled('start_time')) {
-            $data['start_time'] = $request->start_time.':00';
-        }
-        if ($request->filled('end_time')) {
-            $data['end_time'] = $request->end_time.':00';
-        }
+        $wfhRequest = DB::transaction(function () use ($employee, $data, $request): WfhRequest {
+            Employee::whereKey($employee->id)->lockForUpdate()->firstOrFail();
+            if ($employee->wfhRequests()->reservingWeek($data['date_from'])->exists()) {
+                throw ValidationException::withMessages(['date_from' => 'You may choose only one WFH day per Monday–Sunday week. A pending or approved request already reserves this week.']);
+            }
+            if ($request->hasFile('supporting_document')) {
+                $data['supporting_document'] = $request->file('supporting_document')->store('wfh_documents', 'local');
+            }
 
-        if ($request->hasFile('supporting_document')) {
-            $file = $request->file('supporting_document');
-            $path = $file->store('wfh_documents', 'local');
-            $data['supporting_document'] = $path;
-        }
-
-        $data['employee_id'] = $employee->id;
-        $data['status'] = 'pending';
-
-        $wfhRequest = WfhRequest::create($data);
+            return WfhRequest::create([...$data, 'employee_id' => $employee->id, 'status' => 'pending']);
+        });
         $wfhRequest->load('employee');
 
         $auditLogger->record(
@@ -199,7 +195,10 @@ class WfhRequestController extends Controller
     {
         Gate::authorize('view', $wfhRequest);
 
-        return view('wfh.show-request', compact('wfhRequest'));
+        $dateChanges = AuditLog::where('auditable_type', WfhRequest::class)->where('auditable_id', $wfhRequest->id)
+            ->where('event', 'wfh_request.rescheduled')->latest()->get();
+
+        return view('wfh.show-request', compact('wfhRequest', 'dateChanges'));
     }
 
     public function downloadSupportingDocument(WfhRequest $wfhRequest): StreamedResponse
@@ -240,7 +239,7 @@ class WfhRequestController extends Controller
     {
         Gate::authorize('approve', $wfhRequest);
 
-        abort_unless($wfhRequest->status === 'pending', 404);
+        abort_unless($wfhRequest->status === 'pending' || ($wfhRequest->status === 'approved' && auth()->user()->can('reschedule', $wfhRequest)), 404);
 
         $wfhRequest->load(['employee.user', 'employee.department']);
 
@@ -264,23 +263,35 @@ class WfhRequestController extends Controller
 
         $approver = $request->user()->employee;
 
-        if (! $approver) {
-            abort(403, 'An employee profile is required to approve WFH requests.');
-        }
-
         $reviewerDocument = $wfhRequest->reviewer_document;
 
         if ($request->hasFile('reviewer_document')) {
             $reviewerDocument = $request->file('reviewer_document')->store('wfh_reviewer_documents', 'local');
         }
 
-        $wfhRequest->update([
-            'status' => $data['status'],
-            'remarks' => $data['remarks'] ?? null,
-            'reviewer_document' => $reviewerDocument,
-            'approver_id' => $approver->id,
-            'approved_at' => $data['status'] === 'approved' ? now() : null,
-        ]);
+        DB::transaction(function () use ($wfhRequest, $data, $reviewerDocument, $approver, $request): void {
+            Employee::whereKey($wfhRequest->employee_id)->lockForUpdate()->firstOrFail();
+            $wfhRequest->refresh();
+            if ($wfhRequest->status !== 'pending') {
+                throw ValidationException::withMessages(['status' => 'This request has already been reviewed.']);
+            }
+            if ($data['status'] === 'approved') {
+                if ($wfhRequest->request_type !== 'Work From Home' || ! $wfhRequest->date_from->isSameDay($wfhRequest->date_to)) {
+                    throw ValidationException::withMessages(['status' => 'Only a single Work From Home day can be approved. Ask an administrator to select one day first.']);
+                }
+                if (WfhRequest::where('employee_id', $wfhRequest->employee_id)->whereKeyNot($wfhRequest->id)->reservingWeek($wfhRequest->date_from)->exists()) {
+                    throw ValidationException::withMessages(['status' => 'Another pending or approved request already reserves this employee’s WFH day for the week.']);
+                }
+            }
+            $wfhRequest->update([
+                'status' => $data['status'],
+                'remarks' => $data['remarks'] ?? null,
+                'reviewer_document' => $reviewerDocument,
+                'approver_id' => $approver?->id,
+                'reviewed_by_user_id' => $request->user()->id,
+                'approved_at' => $data['status'] === 'approved' ? now() : null,
+            ]);
+        });
 
         $auditLogger->record(
             $request->user(),
@@ -307,6 +318,47 @@ class WfhRequestController extends Controller
             : 'WFH request was not approved.';
 
         return redirect()->route('wfh.approval')->with('approval_success', $message);
+    }
+
+    public function reschedule(Request $request, WfhRequest $wfhRequest, AuditLogger $auditLogger): RedirectResponse
+    {
+        Gate::authorize('reschedule', $wfhRequest);
+        $data = $request->validate([
+            'wfh_date' => ['required', 'date_format:Y-m-d'],
+            'reason' => ['required', 'string', 'max:1000'],
+        ]);
+
+        $previousDate = DB::transaction(function () use ($wfhRequest, $data, $request, $auditLogger): string {
+            Employee::whereKey($wfhRequest->employee_id)->lockForUpdate()->firstOrFail();
+            $wfhRequest->refresh();
+            if (! in_array($wfhRequest->status, ['pending', 'approved'], true)) {
+                throw ValidationException::withMessages(['wfh_date' => 'Only pending or approved requests can be rescheduled.']);
+            }
+            $hasAttendance = Attendance::where('employee_id', $wfhRequest->employee_id)
+                ->where(function ($query) use ($wfhRequest, $data): void {
+                    $query->where('wfh_request_id', $wfhRequest->id)
+                        ->orWhereBetween('date', [$wfhRequest->date_from->copy()->startOfDay(), $wfhRequest->date_to->copy()->endOfDay()])
+                        ->orWhereDate('date', $data['wfh_date']);
+                })->exists();
+            if ($hasAttendance) {
+                throw ValidationException::withMessages(['wfh_date' => 'This schedule has recorded attendance and cannot be changed.']);
+            }
+            if (WfhRequest::where('employee_id', $wfhRequest->employee_id)->whereKeyNot($wfhRequest->id)->reservingWeek($data['wfh_date'])->exists()) {
+                throw ValidationException::withMessages(['wfh_date' => 'Another pending or approved request already reserves this week. Choose a different week or resolve that request first.']);
+            }
+            $previous = ['previous_arrangement' => $wfhRequest->request_type, 'previous_date_from' => $wfhRequest->date_from->toDateString(), 'previous_date_to' => $wfhRequest->date_to->toDateString()];
+            $wfhRequest->update(['request_type' => 'Work From Home', 'date_from' => $data['wfh_date'], 'date_to' => $data['wfh_date']]);
+            $auditLogger->record($request->user(), 'wfh_request.rescheduled', $wfhRequest, 'Administrator changed the WFH day.', [
+                ...$previous, 'date_from' => $data['wfh_date'], 'date_to' => $data['wfh_date'], 'reason' => $data['reason'],
+            ], $request);
+
+            return $previous['previous_date_from'];
+        });
+
+        $wfhRequest->load('employee.user');
+        $wfhRequest->employee->user?->notify(new WfhRequestRescheduled($wfhRequest, $previousDate, $data['reason']));
+
+        return redirect()->route('wfh.approval.review', $wfhRequest)->with('schedule_success', 'WFH day changed. The employee has been notified.');
     }
 
     private function downloadDocument(?string $path, string $downloadName): StreamedResponse

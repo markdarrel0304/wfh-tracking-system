@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use Carbon\Carbon;
 use Carbon\CarbonInterface;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
@@ -80,6 +81,22 @@ class Employee extends Model
     public function workScheduleAssignments(): HasMany
     {
         return $this->hasMany(WorkScheduleAssignment::class);
+    }
+
+    /** @return array{time_in: string, time_out: string, overtime_start: string} */
+    public function workdayHoursFor(CarbonInterface|string|null $date = null): array
+    {
+        $workday = $date ? Carbon::parse($date) : today();
+        $wfhRequest = $this->approvedWfhRequestFor($workday);
+        $schedule = $this->effectiveWorkScheduleFor($workday);
+
+        return [
+            'time_in' => Carbon::parse($wfhRequest?->start_time ?? $schedule?->time_in ?? '08:00:00')->format('H:i:s'),
+            'time_out' => Carbon::parse($wfhRequest?->end_time ?? $schedule?->time_out ?? '17:00:00')->format('H:i:s'),
+            'overtime_start' => $wfhRequest?->end_time
+                ? Carbon::parse($workday->toDateString().' '.$wfhRequest->end_time)->addMinutes(30)->format('H:i:s')
+                : Carbon::parse($schedule?->overtime_start ?? '17:30:00')->format('H:i:s'),
+        ];
     }
 
     public function effectiveWorkScheduleFor(CarbonInterface|string|null $date = null): ?WorkSchedule

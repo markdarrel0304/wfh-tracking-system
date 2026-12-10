@@ -25,7 +25,7 @@ class StoreManagedUserRequest extends FormRequest
         return [
             'name' => ['required', 'string', 'max:255'],
             'email' => ['required', 'string', 'email', 'max:255', 'unique:users,email'],
-            'department_id' => ['nullable', 'integer', 'exists:departments,id'],
+            'department_id' => [Rule::requiredIf(in_array($this->input('role'), ['employee', 'supervisor'], true)), 'nullable', 'integer', 'exists:departments,id'],
             'role' => ['required', Rule::in(['employee', 'supervisor', 'admin'])],
             'password' => ['required', 'string', 'min:8', 'confirmed'],
         ];

@@ -14,7 +14,10 @@ class RegistrationTest extends TestCase
     {
         $response = $this->get('/register');
 
-        $response->assertStatus(200);
+        $response
+            ->assertStatus(200)
+            ->assertSee('Switch to dark mode')
+            ->assertSee('Use dark mode');
     }
 
     public function test_new_users_can_register(): void

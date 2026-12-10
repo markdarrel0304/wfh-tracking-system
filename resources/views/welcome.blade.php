@@ -19,7 +19,7 @@
                 <div class="relative py-12 lg:my-auto">
                     <p class="text-xs font-bold uppercase tracking-[0.2em] text-blue-300">Work, made visible</p>
                     <h1 class="mt-4 max-w-xl text-4xl font-bold tracking-tight sm:text-5xl">A clearer way to manage every workday.</h1>
-                    <p class="mt-5 max-w-lg text-sm leading-7 text-slate-300 sm:text-base">Track attendance, plan remote work, and document completed tasks in one secure workspace for employees and administrators.</p>
+                    <p class="mt-5 max-w-lg text-sm leading-7 text-slate-300 sm:text-base">Track attendance, plan work from home, and document completed tasks in one secure workspace for employees and administrators.</p>
 
                     <div class="mt-8 grid gap-3 sm:grid-cols-3">
                         <div class="rounded-2xl border border-white/10 bg-white/10 p-4 backdrop-blur-sm">

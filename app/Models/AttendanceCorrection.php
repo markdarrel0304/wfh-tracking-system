@@ -17,6 +17,7 @@ class AttendanceCorrection extends Model
         'remarks',
         'status',
         'approver_id',
+        'reviewed_by_user_id',
         'reviewed_at',
     ];
 

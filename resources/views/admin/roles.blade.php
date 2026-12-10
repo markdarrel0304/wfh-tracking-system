@@ -1,11 +1,11 @@
 <x-dashboard-layout title="Roles Management">
     <div class="mx-auto max-w-7xl space-y-6">
         <div class="flex flex-col gap-4 border-b border-slate-200 pb-6 sm:flex-row sm:items-end sm:justify-between">
-            <div><p class="text-xs font-bold tracking-[0.18em] text-blue-600">ADMINISTRATION</p><h1 class="mt-2 text-3xl font-bold tracking-tight text-slate-950">Roles and access</h1><p class="mt-1 text-sm text-slate-500">Understand what each fixed role can access before assigning it to a user.</p></div>
+            <div><p class="dashboard-eyebrow">System / Roles & permissions</p><h1 class="dashboard-title">Roles and access</h1><p class="dashboard-description">Understand what each fixed role can access before assigning it to a user.</p></div>
             <a href="{{ route('admin.users') }}" class="inline-flex items-center justify-center rounded-lg bg-blue-600 px-4 py-2.5 text-sm font-semibold text-white shadow-sm hover:bg-blue-700">Manage users</a>
         </div>
 
-        <section class="rounded-2xl border border-blue-200 bg-blue-50 px-5 py-4 text-sm text-blue-900"><span class="font-semibold">Fixed roles for safer access.</span> Employee, Supervisor, and Administrator permissions are built into the system. Change a user’s role from Users Management; custom roles are intentionally not available.</section>
+        <section class="rounded-2xl border border-blue-200 bg-blue-50 px-5 py-4 text-sm text-blue-900"><span class="font-semibold">Fixed roles for safer access.</span> Employee, Supervisor, and Administrator permissions are built into the system. Change a user’s role from User accounts; custom roles are intentionally not available.</section>
 
         <div class="grid gap-5 lg:grid-cols-3">
             @foreach ($roles as $role)

@@ -7,12 +7,14 @@ use App\Models\AttendanceCorrection;
 use App\Models\Department;
 use App\Models\Employee;
 use App\Models\User;
+use App\Models\WfhRequest;
 use App\Models\WorkSchedule;
 use App\Notifications\AttendanceCorrectionReviewed;
 use App\Notifications\AttendanceCorrectionSubmitted;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Notification;
 use Illuminate\Support\Facades\Storage;
+use PHPUnit\Framework\Attributes\TestWith;
 use Tests\TestCase;
 
 class AttendanceCorrectionControllerTest extends TestCase
@@ -160,6 +162,53 @@ class AttendanceCorrectionControllerTest extends TestCase
         $this->actingAs($otherEmployeeUser)
             ->get(route('attendance.corrections.supporting-document', $correction))
             ->assertForbidden();
+    }
+
+    #[TestWith(['09:00:00', '18:00:00', 'present', false])]
+    #[TestWith(['09:01:00', '17:30:00', 'late', true])]
+    public function test_correction_recalculates_lateness_and_early_departure_using_wfh_hours(string $timeIn, string $timeOut, string $status, bool $earlyOut): void
+    {
+        $employee = $this->createEmployeeFor(User::factory()->create(['role' => 'employee']));
+        $supervisor = User::factory()->create(['role' => 'supervisor']);
+        $this->createEmployeeFor($supervisor);
+        WfhRequest::create([
+            'employee_id' => $employee->id, 'request_type' => 'Work From Home',
+            'date_from' => '2026-09-21', 'date_to' => '2026-09-21',
+            'start_time' => '09:00:00', 'end_time' => '18:00:00', 'reason' => 'Shifted hours', 'status' => 'approved',
+        ]);
+        $attendance = $this->createAttendanceFor($employee, '08:15:00', '16:00:00', 'late');
+        $attendance->update(['early_out' => ! $earlyOut]);
+        $correction = AttendanceCorrection::create([
+            'employee_id' => $employee->id, 'attendance_id' => $attendance->id,
+            'requested_time_in' => $timeIn, 'requested_time_out' => $timeOut, 'reason' => 'Verified hours', 'status' => 'pending',
+        ]);
+
+        $this->actingAs($supervisor)->patch(route('approvals.attendance-corrections.update', $correction), ['status' => 'approved'])
+            ->assertRedirect()->assertSessionHasNoErrors();
+
+        $this->assertDatabaseHas('attendance', ['id' => $attendance->id, 'status' => $status, 'early_out' => $earlyOut]);
+    }
+
+    public function test_correction_uses_the_work_schedule_effective_on_the_attendance_date(): void
+    {
+        $employee = $this->createEmployeeFor(User::factory()->create(['role' => 'employee']));
+        $supervisor = User::factory()->create(['role' => 'supervisor']);
+        $this->createEmployeeFor($supervisor);
+        $historicalSchedule = WorkSchedule::create(['name' => 'Historical', 'time_in' => '09:00:00', 'time_out' => '18:00:00']);
+        $futureSchedule = WorkSchedule::create(['name' => 'Future', 'time_in' => '10:00:00', 'time_out' => '19:00:00']);
+        $employee->workScheduleAssignments()->create(['work_schedule_id' => $historicalSchedule->id, 'effective_date' => '2026-09-01', 'assigned_by_user_id' => $supervisor->id]);
+        $employee->workScheduleAssignments()->create(['work_schedule_id' => $futureSchedule->id, 'effective_date' => '2026-09-22', 'assigned_by_user_id' => $supervisor->id]);
+        $attendance = $this->createAttendanceFor($employee, '08:15:00', '17:00:00', 'late');
+        $correction = AttendanceCorrection::create([
+            'employee_id' => $employee->id, 'attendance_id' => $attendance->id,
+            'requested_time_in' => '09:00:00', 'requested_time_out' => '18:00:00', 'reason' => 'Verified hours', 'status' => 'pending',
+        ]);
+        $this->travelTo('2026-09-23 09:00:00');
+
+        $this->actingAs($supervisor)->patch(route('approvals.attendance-corrections.update', $correction), ['status' => 'approved'])
+            ->assertRedirect()->assertSessionHasNoErrors();
+
+        $this->assertDatabaseHas('attendance', ['id' => $attendance->id, 'status' => 'present', 'early_out' => false]);
     }
 
     private function createEmployeeFor(User $user): Employee

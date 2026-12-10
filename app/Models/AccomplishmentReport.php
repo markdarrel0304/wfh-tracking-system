@@ -21,6 +21,7 @@ class AccomplishmentReport extends Model
         'status',
         'submitted_at',
         'reviewed_by',
+        'reviewed_by_user_id',
         'reviewed_at',
         'review_note',
         'revision_requested_at',
@@ -49,6 +50,11 @@ class AccomplishmentReport extends Model
     public function reviewer(): BelongsTo
     {
         return $this->belongsTo(Employee::class, 'reviewed_by');
+    }
+
+    public function reviewerUser(): BelongsTo
+    {
+        return $this->belongsTo(User::class, 'reviewed_by_user_id');
     }
 
     public function outputAttachments(): HasMany

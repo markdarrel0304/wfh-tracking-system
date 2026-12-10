@@ -10,9 +10,11 @@ class AuditLog extends Model
 {
     /** @var array<string, string> */
     public const EVENT_LABELS = [
+        'employee.deactivated' => 'Employee deactivated',
         'wfh_request.submitted' => 'WFH request submitted',
         'wfh_request.approved' => 'WFH request approved',
         'wfh_request.rejected' => 'WFH request rejected',
+        'wfh_request.rescheduled' => 'WFH day changed by admin',
         'attendance_correction.submitted' => 'Attendance correction submitted',
         'attendance_correction.approved' => 'Attendance correction approved',
         'attendance_correction.rejected' => 'Attendance correction rejected',

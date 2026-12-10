@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers;
 
+use App\AuditLogger;
 use App\Http\Requests\ChangePasswordRequest;
 use App\Http\Requests\UpdateEmployeeProfileRequest;
 use App\Models\Department;
@@ -11,10 +12,13 @@ use App\Models\WfhRequest;
 use App\Models\WorkScheduleEntry;
 use Carbon\Carbon;
 use Carbon\CarbonInterface;
+use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Collection;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\Facades\Hash;
+use Illuminate\Support\Str;
 use Illuminate\View\View;
 
 class EmployeeController extends Controller
@@ -23,7 +27,7 @@ class EmployeeController extends Controller
     {
         Gate::authorize('viewAny', Employee::class);
 
-        $employees = Employee::with('department')->get();
+        $employees = Employee::with(['department', 'user'])->get();
         $departments = Department::all();
 
         return view('employees.index', compact('employees', 'departments'));
@@ -47,6 +51,31 @@ class EmployeeController extends Controller
 
         return redirect()->route('employees.profile', $employee)
             ->with('success', 'Profile updated successfully.');
+    }
+
+    public function deactivate(Request $request, Employee $employee, AuditLogger $auditLogger): RedirectResponse
+    {
+        Gate::authorize('deactivate', $employee);
+
+        DB::transaction(function () use ($request, $employee, $auditLogger): void {
+            $record = Employee::query()->lockForUpdate()->findOrFail($employee->id);
+            Gate::authorize('deactivate', $record);
+            $account = $record->user()->lockForUpdate()->firstOrFail();
+
+            if ($record->status === 'inactive' && ! $account->is_active) {
+                return;
+            }
+
+            $record->update(['status' => 'inactive']);
+            $account->update(['is_active' => false, 'remember_token' => Str::random(60)]);
+            $auditLogger->record($request->user(), 'employee.deactivated', $record, 'Deactivated an employee and their account without deleting history.', [
+                'employee_name' => $record->first_name.' '.$record->last_name,
+                'employee_number' => $record->employee_number,
+                'account_id' => $account->id,
+            ], $request);
+        });
+
+        return redirect()->route('employees.index')->with('success', 'Employee deactivated. Sign-in is disabled and their history has been kept.');
     }
 
     public function myProfile(): View
@@ -128,16 +157,20 @@ class EmployeeController extends Controller
         $year = $data['year'] ?? $selectedDate->year;
         $month = $data['month'] ?? $selectedDate->month;
         $displayMonth = Carbon::create($year, $month, 1)->startOfDay();
-        $weekDates = collect(range(0, 6))
-            ->map(fn (int $offset): Carbon => $selectedDate->copy()->startOfWeek(Carbon::MONDAY)->addDays($offset));
-        $monthDates = collect(range(1, $displayMonth->daysInMonth))
-            ->map(fn (int $day): Carbon => $displayMonth->copy()->day($day));
-        $datesToPlan = $monthDates->merge($weekDates)->push($selectedDate)->unique(fn (Carbon $date): string => $date->toDateString());
+        $calendarStart = $displayMonth->copy()->startOfWeek(Carbon::MONDAY);
+        if (! $selectedDate->betweenIncluded($calendarStart, $calendarStart->copy()->addDays(41))) {
+            $selectedDate = $displayMonth->copy();
+        }
+        $calendarDates = collect(range(0, 41))
+            ->map(fn (int $offset): Carbon => $calendarStart->copy()->addDays($offset));
+        $datesToPlan = $calendarDates;
+        $firstPlannedDate = $datesToPlan->min(fn (Carbon $date): Carbon => $date);
+        $lastPlannedDate = $datesToPlan->max(fn (Carbon $date): Carbon => $date);
 
         $holidays = Holiday::query()
             ->where('is_active', true)
-            ->where(function ($query) use ($year): void {
-                $query->whereYear('date', $year)->orWhere('is_recurring', true);
+            ->where(function ($query) use ($firstPlannedDate, $lastPlannedDate): void {
+                $query->whereBetween('date', [$firstPlannedDate, $lastPlannedDate->copy()->endOfDay()])->orWhere('is_recurring', true);
             })
             ->get();
         $holidayByDate = $datesToPlan->mapWithKeys(function (Carbon $date) use ($holidays): array {
@@ -149,44 +182,31 @@ class EmployeeController extends Controller
 
             return [$date->toDateString() => $holiday];
         });
-        $firstPlannedDate = $datesToPlan->min(fn (Carbon $date): Carbon => $date);
-        $lastPlannedDate = $datesToPlan->max(fn (Carbon $date): Carbon => $date);
-        $approvedWfhRequests = $employee->wfhRequests()
-            ->where('status', 'approved')
+        $calendarRequests = $employee->wfhRequests()
             ->whereDate('date_from', '<=', $lastPlannedDate)
             ->whereDate('date_to', '>=', $firstPlannedDate)
-            ->orderBy('date_from')
+            ->latest()
             ->get();
+        $approvedWfhRequests = $calendarRequests->where('status', 'approved');
+        $dayRequests = $calendarDates->mapWithKeys(fn (Carbon $date): array => [
+            $date->toDateString() => $calendarRequests->filter(fn (WfhRequest $wfhRequest): bool => $date->betweenIncluded($wfhRequest->date_from, $wfhRequest->date_to))->values(),
+        ]);
         $dayPlans = $datesToPlan->mapWithKeys(fn (Carbon $date): array => [
             $date->toDateString() => $this->wfhPlanFor($date, $approvedWfhRequests, $holidayByDate),
         ]);
         $selectedDayPlan = $dayPlans[$selectedDate->toDateString()];
-        $weekPlans = $weekDates->map(fn (Carbon $date): array => $dayPlans[$date->toDateString()]);
-        $weekWorkDays = $weekPlans->where('status', 'work_day')->count();
-        $weekOffDays = $weekPlans->whereIn('status', ['rest_day', 'holiday'])->count();
-        $weekEstimatedMinutes = $weekPlans->sum('paid_minutes');
-        $todayWfhRequest = $approvedWfhRequests->first(fn (WfhRequest $wfhRequest): bool => today()->betweenIncluded($wfhRequest->date_from, $wfhRequest->date_to));
-        $upcomingWfhRequests = $employee->wfhRequests()
-            ->where('status', 'approved')
-            ->whereDate('date_from', '>', today())
-            ->orderBy('date_from')
-            ->get()
-            ->values();
 
         return view('employees.my-work-schedule', compact(
             'employee',
             'year',
             'month',
+            'calendarDates',
+            'calendarRequests',
+            'dayRequests',
             'holidays',
             'selectedDate',
-            'weekDates',
             'dayPlans',
             'selectedDayPlan',
-            'weekWorkDays',
-            'weekOffDays',
-            'weekEstimatedMinutes',
-            'todayWfhRequest',
-            'upcomingWfhRequests',
         ));
     }
 

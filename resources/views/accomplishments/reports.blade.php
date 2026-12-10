@@ -1,184 +1,116 @@
-<x-dashboard-layout title="Accomplishments">
+<x-dashboard-layout title="Accomplishment Reports">
     @php
-        $reportStatus = static fn ($report): array => $report->submitted_at === null
-            ? ['classes' => 'bg-slate-100 text-slate-700', 'label' => 'Draft']
-            : ($report->revision_requested_at
-                ? ['classes' => 'bg-rose-50 text-rose-700', 'label' => 'Changes requested']
-                : ($report->status === 'reviewed'
-                    ? ['classes' => 'bg-emerald-50 text-emerald-700', 'label' => 'Reviewed']
-                    : ['classes' => 'bg-amber-50 text-amber-700', 'label' => 'Submitted']));
-        $categories = [
-            'development' => 'Development',
-            'documentation' => 'Documentation',
-            'design' => 'Design',
-            'testing' => 'Testing',
-            'meeting' => 'Meeting',
-            'other' => 'Other',
-        ];
-        $progressStatuses = [
-            'completed' => 'Completed',
-            'in-progress' => 'In progress',
-            'blocked' => 'Blocked',
-        ];
-        $entryTitle = old('title', $editingReport?->title ?? $editingReport?->dailyTask?->title);
-        $entryCategory = old('category', $editingReport?->category ?? 'development');
-        $entryProgressStatus = old('progress_status', $editingReport?->progress_status ?? 'completed');
-        $entrySummary = old('summary', $editingReport?->summary);
+        $reportDate = $editingReport?->date->toDateString() ?? old('date', $selectedDate->toDateString());
+        $historyStatuses = ['draft' => 'Draft', 'submitted' => 'Waiting for review', 'revision' => 'Needs changes', 'reviewed' => 'Reviewed'];
     @endphp
 
-    <div class="mx-auto max-w-4xl space-y-6 pb-8">
-        <section class="flex flex-col gap-4 border-b border-slate-200 pb-6 sm:flex-row sm:items-end sm:justify-between">
-            <div>
-                <p class="text-xs font-semibold uppercase tracking-[0.18em] text-blue-600">Accomplishments</p>
-                <h1 class="mt-2 text-3xl font-semibold tracking-tight text-slate-950">Your accomplishments</h1>
-                <p class="mt-1 text-sm text-slate-600">Record completed work directly—no task setup required.</p>
-            </div>
-            <form method="GET" action="{{ route('accomplishments.reports') }}" class="flex items-end gap-2">
-                <div class="w-48">
-                    <label class="block text-xs font-semibold uppercase tracking-wide text-slate-500">Workday</label>
-                    <div class="mt-2">
-                        <x-wfh-date-picker name="date" selectedDate="{{ $selectedDate->toDateString() }}" title="Select workday" :showQuickSelect="false" :required="true" route="{{ route('accomplishments.reports') }}" year="{{ $calendarMonth->year }}" month="{{ $calendarMonth->month }}" :years="$calendarYears" :months="$calendarMonths" :calendarDays="$calendarDays" />
-                    </div>
-                </div>
-                <button type="submit" class="rounded-lg border border-slate-300 bg-white px-4 py-2.5 text-sm font-semibold text-slate-700 transition hover:border-blue-300 hover:bg-blue-50 hover:text-blue-700">View day</button>
-            </form>
-        </section>
+    <div class="accomplishment-workspace report-upload-workspace space-y-6 pb-8" x-data="accomplishmentComposer({{ Illuminate\Support\Js::from(['date' => $reportDate]) }})">
+        <header class="space-y-2">
+            <p class="dashboard-eyebrow">Your work, made visible</p>
+            <h1 class="dashboard-title">Accomplishment reports</h1>
+            <p class="dashboard-description">Upload your completed report and send it to your supervisor.</p>
+        </header>
 
         @if (session('report_success'))
-            <div class="rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm font-medium text-emerald-800">{{ session('report_success') }}</div>
+            <div role="status" class="report-success flex items-start gap-3 rounded-xl border border-emerald-200 bg-emerald-50 p-4 text-sm text-emerald-800 dark:border-emerald-800 dark:bg-emerald-950 dark:text-emerald-200">
+                <span class="report-success-check" aria-hidden="true">✓</span>
+                <div><p class="font-semibold">Your report was saved successfully.</p><p class="mt-1">{{ session('report_success') }}</p></div>
+            </div>
         @endif
-
         @if ($errors->any())
-            <div class="rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-800">
-                <p class="font-semibold">Please correct the highlighted information.</p>
-                <ul class="mt-1 list-inside list-disc space-y-1">
-                    @foreach ($errors->all() as $error)
-                        <li>{{ $error }}</li>
-                    @endforeach
-                </ul>
+            <div role="alert" class="rounded-xl border border-rose-200 bg-rose-50 p-4 text-sm text-rose-800 dark:border-rose-800 dark:bg-rose-950 dark:text-rose-200">
+                <p class="font-semibold">Your report has not been submitted.</p>
+                <ul class="mt-2 list-inside list-disc space-y-1">@foreach ($errors->all() as $error)<li>{{ $error }}</li>@endforeach</ul>
+                <p class="mt-2">Choose your report file again after correcting the issue.</p>
             </div>
         @endif
 
-        @if ($editingReport?->revision_requested_at)
-            <section class="rounded-xl border border-rose-200 bg-rose-50 px-5 py-4 text-sm text-rose-800">
-                <p class="font-semibold">Changes requested</p>
-                <p class="mt-1">Update this accomplishment and submit it again for review.</p>
-                <p class="mt-3 rounded-lg bg-white/70 px-3 py-2"><span class="font-semibold">Reviewer note:</span> {{ $editingReport->review_note }}</p>
-            </section>
-        @endif
+        <ol x-cloak class="report-upload-steps" aria-label="Submission steps">
+            @foreach (['Choose date', 'Upload report', 'Submit'] as $label)
+                <li :class="{ 'is-current': step === {{ $loop->iteration }}, 'is-complete': step > {{ $loop->iteration }} }" :aria-current="step === {{ $loop->iteration }} ? 'step' : null">
+                    <span class="report-step-number" x-text="step > {{ $loop->iteration }} ? '✓' : '{{ $loop->iteration }}'">{{ $loop->iteration }}</span><span>{{ $label }}</span>
+                </li>
+            @endforeach
+        </ol>
 
-        <section class="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
-            <div class="flex flex-col gap-3 border-b border-slate-200 px-6 py-5 sm:flex-row sm:items-center sm:justify-between">
-                <div>
-                    <p class="text-xs font-semibold uppercase tracking-[0.18em] text-blue-600">{{ $editingReport ? 'Edit entry' : 'New entry' }}</p>
-                    <h2 class="mt-1 text-xl font-semibold text-slate-950">{{ $editingReport ? 'Update your accomplishment' : 'What did you accomplish?' }}</h2>
-                    <p class="mt-1 text-sm text-slate-600">{{ $selectedDate->format('l, F j, Y') }}</p>
-                </div>
-                @if ($editingReport)
-                    <a href="{{ route('accomplishments.reports', ['date' => $selectedDate->toDateString()]) }}" class="inline-flex justify-center rounded-lg border border-slate-300 bg-white px-4 py-2 text-sm font-semibold text-slate-700 transition hover:border-slate-400 hover:bg-slate-50">Start a new entry</a>
-                @endif
+        <section class="report-upload-panel" aria-labelledby="report-form-title">
+            <div class="flex flex-wrap items-start justify-between gap-3">
+                <div><h2 id="report-form-title" class="text-lg font-semibold">{{ $editingReport ? 'Upload a revised report' : 'Submit a report' }}</h2><p class="mt-1 text-sm text-slate-500 dark:text-slate-400">One file. A few clicks. You’re done.</p></div>
+                @if ($editingReport)<a href="{{ route('accomplishments.reports') }}" class="dashboard-link" x-show="!busy">Cancel editing</a>@endif
             </div>
+            @if ($editingReport?->revision_requested_at)
+                <div class="report-revision-note mt-5" role="note"><p class="font-semibold">Needs changes</p><p class="mt-2 whitespace-pre-wrap break-words">{{ $editingReport->review_note }}</p><p class="mt-2 text-xs">Upload the corrected report below. Your earlier files stay in the report history.</p></div>
+            @endif
 
-            <form method="POST" action="{{ route('accomplishments.reports.store') }}" enctype="multipart/form-data" class="space-y-5 p-5 sm:p-6" x-data="{ characterCount: {{ mb_strlen($entrySummary ?? '') }}, fileLabel: 'Drag & drop files here or browse' }">
+            <form method="POST" action="{{ route('accomplishments.reports.store') }}" enctype="multipart/form-data" class="mt-5 space-y-5" @submit="prepareSubmission($event)" :aria-busy="busy">
                 @csrf
-                <input type="hidden" name="date" value="{{ $selectedDate->toDateString() }}">
                 @if ($editingReport)<input type="hidden" name="accomplishment_report_id" value="{{ $editingReport->id }}">@endif
-
-                <div class="grid gap-5 md:grid-cols-[minmax(0,1.45fr)_minmax(12rem,0.75fr)]">
-                    <div>
-                        <label for="title" class="block text-sm font-semibold text-slate-800">Accomplishment title <span class="text-rose-600">*</span></label>
-                        <input id="title" name="title" value="{{ $entryTitle }}" maxlength="150" required placeholder="e.g. Finished attendance report module" class="mt-2 block w-full rounded-lg border-slate-300 text-sm shadow-sm focus:border-blue-500 focus:ring-blue-500">
+                <fieldset :disabled="busy" class="min-w-0 space-y-5">
+                    <legend class="sr-only">Report date and document</legend>
+                    <div class="max-w-xs">
+                        @if ($editingReport)
+                            <label for="report-date" class="block text-sm font-semibold">Report date</label>
+                            <input id="report-date" type="text" value="{{ $editingReport->date->format('M j, Y') }}" readonly class="mt-2 w-full rounded-lg border-slate-300 text-sm dark:border-slate-600 dark:bg-slate-900 dark:text-slate-100">
+                            <input type="hidden" name="date" value="{{ $reportDate }}">
+                            <p class="mt-2 text-xs text-slate-500 dark:text-slate-400">Revisions keep the original report date.</p>
+                        @else
+                            <label for="date-trigger-date" class="block text-sm font-semibold">Report date</label>
+                            <x-workspace-date-picker name="date" :value="$reportDate" title="Choose report date" :years="range(today()->year - 10, today()->year + 10)" x-model="date" class="mt-2" />
+                        @endif
                     </div>
                     <div>
-                        <label for="category" class="block text-sm font-semibold text-slate-800">Category</label>
-                        <select id="category" name="category" class="mt-2 block w-full rounded-lg border-slate-300 text-sm shadow-sm focus:border-blue-500 focus:ring-blue-500">
-                            @foreach ($categories as $value => $label)
-                                <option value="{{ $value }}" @selected($entryCategory === $value)>{{ $label }}</option>
-                            @endforeach
-                        </select>
-                    </div>
-                </div>
-
-                <fieldset>
-                    <legend class="block text-sm font-semibold text-slate-800">Status</legend>
-                    <div class="mt-2 flex flex-wrap gap-2">
-                        @foreach ($progressStatuses as $value => $label)
-                            <label class="cursor-pointer">
-                                <input type="radio" name="progress_status" value="{{ $value }}" class="peer sr-only" @checked($entryProgressStatus === $value)>
-                                <span class="block rounded-full border border-slate-300 bg-white px-4 py-2 text-sm font-medium text-slate-600 transition peer-checked:border-blue-600 peer-checked:bg-blue-600 peer-checked:text-white hover:border-blue-300">{{ $label }}</span>
-                            </label>
-                        @endforeach
+                        <label for="attachments" class="block text-sm font-semibold">Your accomplishment report</label>
+                        <div class="report-upload-dropzone mt-3" :class="{ 'is-dragging': isDragging, 'has-file': files.length }" @dragenter.prevent="dragEnter()" @dragover.prevent @dragleave.prevent="dragLeave()" @drop.prevent="dropFiles($event)">
+                            <span class="report-upload-symbol" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" class="h-6 w-6"><path stroke-linecap="round" stroke-linejoin="round" d="M12 16V4m0 0L7 9m5-5 5 5M4 16v3a1 1 0 001 1h14a1 1 0 001-1v-3"/></svg></span>
+                            <p class="mt-3 font-semibold" x-text="isDragging ? 'Drop to select your report' : (files.length ? 'Report selected' : 'Drop your report here')">Upload your completed report</p>
+                            <p class="mt-1 text-xs text-slate-500 dark:text-slate-400">or choose a file from your device</p>
+                            <button x-cloak type="button" @click="$refs.attachments.click()" class="dashboard-action dashboard-action-outline mt-4" x-text="files.length ? 'Choose a different file' : 'Browse Files'">Browse Files</button>
+                            <input id="attachments" x-ref="attachments" type="file" name="attachments[]" accept=".pdf,.doc,.docx" required :required="files.length === 0" @change="addFiles($event.target.files)" :class="{ 'sr-only': true }" class="report-upload-input mt-4 block w-full text-sm" aria-describedby="report-file-help">
+                            <p id="report-file-help" class="mt-3 text-xs text-slate-500 dark:text-slate-400">PDF or Word document · one file · up to 10 MB</p>
+                        </div>
+                        <div x-cloak x-show="files.length" x-transition.opacity.duration.180ms class="mt-3" aria-live="polite">
+                            <template x-for="file in files" :key="file.name + file.size">
+                                <div class="report-selected-file"><span class="report-file-symbol" aria-hidden="true">✓</span><div class="min-w-0 flex-1"><p class="break-words text-sm font-semibold" x-text="file.name"></p><p class="mt-1 text-xs text-slate-500 dark:text-slate-400"><span x-text="fileSize(file.size)"></span> · Ready to submit</p></div><button type="button" @click="removeFile()" :disabled="busy" class="dashboard-link shrink-0" :aria-label="'Remove ' + file.name">Remove</button></div>
+                            </template>
+                        </div>
                     </div>
                 </fieldset>
 
-                <div>
-                    <div class="flex items-end justify-between gap-4">
-                        <label for="summary" class="block text-sm font-semibold text-slate-800">What did you accomplish? <span class="text-rose-600">*</span></label>
-                        <span class="text-xs font-medium text-slate-500" x-text="characterCount + ' / 500'"></span>
-                    </div>
-                    <textarea id="summary" name="summary" rows="5" maxlength="500" required x-on:input="characterCount = $event.target.value.length" class="mt-2 block w-full rounded-lg border-slate-300 text-sm shadow-sm focus:border-blue-500 focus:ring-blue-500" placeholder="Briefly describe the work, results, and any issues encountered.">{{ $entrySummary }}</textarea>
-                    <p class="mt-2 text-xs text-slate-500">Be specific—your supervisor will review this.</p>
+                <p x-cloak x-show="error" x-ref="error" tabindex="-1" x-text="error" role="alert" class="rounded-lg bg-rose-50 p-3 text-sm text-rose-800 dark:bg-rose-950 dark:text-rose-200"></p>
+                <div x-cloak x-show="busy" x-transition.opacity class="space-y-2" role="status" aria-live="polite">
+                    <div class="flex justify-between gap-3 text-xs"><span x-text="processing ? 'Finishing submission…' : 'Uploading your report…'"></span><span x-show="progressKnown" x-text="progress + '%'"></span></div>
+                    <progress class="accomplishment-progress" :value="progressKnown ? progress : null" max="100" aria-label="Report upload progress"></progress>
+                    <p class="text-xs text-slate-500 dark:text-slate-400">Keep this page open until your report is saved.</p>
                 </div>
-
-                <div>
-                    <label for="attachments" class="block text-sm font-semibold text-slate-800">Attachments <span class="font-normal text-slate-400">(optional)</span></label>
-                    <label for="attachments" class="mt-2 flex min-h-28 cursor-pointer flex-col items-center justify-center rounded-xl border border-dashed border-slate-300 bg-slate-50 px-6 py-5 text-center transition hover:border-blue-300 hover:bg-blue-50">
-                        <svg class="h-7 w-7 text-slate-400" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="m8.5 12.5 4.8-4.8a3.25 3.25 0 1 1 4.6 4.6l-6.2 6.2a5 5 0 0 1-7.1-7.1l6.3-6.3" /></svg>
-                        <span class="mt-3 text-sm font-semibold text-slate-800" x-text="fileLabel"></span>
-                        <span class="mt-1 text-xs text-slate-500">PDF, PNG, JPG, DOCX, XLSX, CSV, PPT, or ZIP · up to 5 files · 10 MB each</span>
-                    </label>
-                    <input id="attachments" type="file" name="attachments[]" multiple accept=".pdf,.doc,.docx,.xls,.xlsx,.csv,.ppt,.pptx,.jpg,.jpeg,.png,.zip" class="sr-only" x-on:change="fileLabel = $event.target.files.length ? $event.target.files.length + ' file' + ($event.target.files.length === 1 ? '' : 's') + ' selected' : 'Drag & drop files here or browse'">
-                </div>
-
-                @if ($editingReport?->outputAttachments->isNotEmpty())
-                    <div class="rounded-xl border border-slate-200 bg-slate-50 p-4">
-                        <p class="text-sm font-semibold text-slate-800">Already attached</p>
-                        <div class="mt-3 grid gap-2 sm:grid-cols-2">
-                            @foreach ($editingReport->outputAttachments as $attachment)
-                                <a href="{{ route('accomplishments.attachments.download', $attachment) }}" class="flex min-w-0 items-center gap-3 rounded-lg border border-slate-200 bg-white p-3 text-sm font-semibold text-slate-800 transition hover:border-blue-200 hover:bg-blue-50">
-                                    <span class="rounded bg-blue-100 px-2 py-1 text-xs font-bold uppercase text-blue-700">{{ pathinfo($attachment->file_name, PATHINFO_EXTENSION) ?: 'file' }}</span>
-                                    <span class="truncate">{{ $attachment->file_name }}</span>
-                                </a>
-                            @endforeach
-                        </div>
-                    </div>
-                @endif
-
-                <div class="flex flex-col-reverse justify-end gap-3 border-t border-slate-100 pt-6 sm:flex-row">
-                    <button type="submit" name="submission_action" value="draft" class="rounded-lg border border-slate-300 bg-white px-5 py-2.5 text-sm font-semibold text-slate-700 transition hover:border-slate-400 hover:bg-slate-50">Save draft</button>
-                    <button type="submit" name="submission_action" value="submit" class="rounded-lg bg-blue-600 px-5 py-2.5 text-sm font-semibold text-white shadow-sm transition hover:bg-blue-700">{{ $editingReport?->revision_requested_at ? 'Update and submit' : 'Submit accomplishment' }}</button>
-                </div>
+                <div class="report-upload-footer"><p class="text-xs text-slate-500 dark:text-slate-400">Sent to your supervisor for review.</p><button type="submit" :disabled="!ready" class="dashboard-action report-submit"><span x-text="busy ? (processing ? 'Saving report…' : 'Uploading…') : '{{ $editingReport ? 'Submit Revised Report' : 'Submit Report' }}'">{{ $editingReport ? 'Submit Revised Report' : 'Submit Report' }}</span><span class="report-submit-arrow" x-show="!busy" aria-hidden="true">↗</span><span x-cloak x-show="busy" class="report-busy-spinner" aria-hidden="true"></span></button></div>
             </form>
         </section>
 
-        <section id="history" class="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
-            <div class="border-b border-slate-200 px-6 py-5">
-                <p class="text-xs font-semibold uppercase tracking-[0.18em] text-blue-600">History</p>
-                <h2 class="mt-1 text-lg font-semibold text-slate-950">Saved accomplishments for {{ $selectedDate->format('M j, Y') }}</h2>
-                <p class="mt-1 text-sm text-slate-600">Drafts, submitted work, and review results stay together.</p>
-            </div>
-            <div class="divide-y divide-slate-100">
+        <section id="history" class="space-y-4" aria-labelledby="report-history-heading">
+            <div class="flex flex-wrap items-center justify-between gap-3"><div><h2 id="report-history-heading" class="text-lg font-semibold">My reports</h2><p class="mt-1 text-xs text-slate-500 dark:text-slate-400">{{ request()->filled('date') ? 'Reports for '.$selectedDate->format('F j, Y') : 'Most recent first' }}</p></div>@if (request()->filled('date'))<a href="{{ route('accomplishments.reports') }}#history" class="dashboard-link">View all dates →</a>@endif</div>
+            <div class="report-history-panel">
                 @forelse ($dayReports as $report)
-                    @php($status = $reportStatus($report))
-                    <article class="flex flex-col gap-3 px-6 py-5 sm:flex-row sm:items-center sm:justify-between">
-                        <div class="min-w-0">
-                            <div class="flex flex-wrap items-center gap-2">
-                                <p class="font-semibold text-slate-900">{{ $report->title ?? $report->dailyTask?->title ?? 'Accomplishment' }}</p>
-                                @if ($report->category)<span class="rounded-full bg-blue-50 px-2.5 py-1 text-xs font-semibold text-blue-700">{{ $categories[$report->category] ?? ucfirst($report->category) }}</span>@endif
-                                @if ($report->progress_status)<span class="rounded-full bg-slate-100 px-2.5 py-1 text-xs font-semibold text-slate-600">{{ $progressStatuses[$report->progress_status] ?? ucfirst($report->progress_status) }}</span>@endif
-                            </div>
-                            <p class="mt-2 line-clamp-2 text-sm text-slate-600">{{ $report->summary }}</p>
-                        </div>
-                        <div class="flex shrink-0 items-center gap-3">
-                            <span class="text-xs text-slate-400">{{ $report->outputAttachments->count() }} file{{ $report->outputAttachments->count() === 1 ? '' : 's' }}</span>
-                            <span class="rounded-full px-2.5 py-1 text-xs font-semibold {{ $status['classes'] }}">{{ $status['label'] }}</span>
-                            <a href="{{ route('accomplishments.reports', ['date' => $selectedDate->toDateString(), 'edit' => $report->id]) }}" class="text-sm font-semibold text-blue-700 transition hover:text-blue-900">Open</a>
+                    @php($status = $report->submitted_at === null ? 'draft' : ($report->revision_requested_at ? 'revision' : ($report->status === 'reviewed' ? 'reviewed' : 'submitted')))
+                    <article class="report-history-row">
+                        <div class="flex flex-wrap items-start justify-between gap-3"><div class="min-w-0"><h3 class="text-sm font-semibold">{{ $report->date->format('F j, Y') }}</h3><p class="mt-1 break-words text-xs text-slate-500 dark:text-slate-400">{{ $report->title ?? $report->dailyTask?->title ?? 'Accomplishment report' }}</p></div><span class="accomplishment-history-status" data-status="{{ $status }}">{{ $historyStatuses[$status] }}</span></div>
+                        @if ($status === 'revision')<div class="report-revision-note mt-4 text-sm"><p class="font-semibold">Supervisor’s note</p><p class="mt-1 whitespace-pre-wrap break-words">{{ $report->review_note }}</p><a href="{{ route('accomplishments.reports', ['date' => $report->date->toDateString(), 'edit' => $report->id]) }}" class="dashboard-action dashboard-action-outline mt-3">Upload Revised Report</a></div>@endif
+                        @if ($report->outputAttachments->isNotEmpty())
+                            <ul class="mt-4 space-y-2" aria-label="Report documents">
+                                @foreach ($report->outputAttachments->sortByDesc('id') as $attachment)
+                                    <li class="report-document-link"><div class="min-w-0"><a href="{{ route('accomplishments.attachments.download', $attachment) }}" class="dashboard-link break-words">{{ $attachment->file_name }}</a><p class="mt-1 text-xs text-slate-500 dark:text-slate-400">{{ $loop->first ? 'Latest file' : 'Earlier file' }} · {{ number_format($attachment->size_bytes / 1024) }} KB</p></div><a href="{{ route('accomplishments.attachments.download', $attachment) }}" aria-label="Download {{ $attachment->file_name }}" class="dashboard-link shrink-0">Download ↓</a></li>
+                                @endforeach
+                            </ul>
+                        @endif
+                        <div class="mt-4 flex flex-wrap items-center justify-between gap-3">
+                            <details class="min-w-0 flex-1 text-xs"><summary class="cursor-pointer font-semibold text-slate-500 dark:text-slate-400">Report details</summary><div class="mt-3 space-y-2 text-sm"><p class="whitespace-pre-wrap break-words">{{ $report->summary }}</p>@if ($report->blockers)<p class="break-words"><strong>Blockers:</strong> {{ $report->blockers }}</p>@endif @if ($report->next_steps)<p class="break-words"><strong>Next steps:</strong> {{ $report->next_steps }}</p>@endif @if ($report->review_note && $status !== 'revision')<p class="break-words"><strong>Supervisor’s note:</strong> {{ $report->review_note }}</p>@endif</div></details>
+                            @if ($status !== 'revision')<a href="{{ route('accomplishments.reports', ['date' => $report->date->toDateString(), 'edit' => $report->id]) }}" class="dashboard-link text-xs">{{ $status === 'draft' ? 'Complete draft →' : 'Upload a revised report →' }}</a>@endif
                         </div>
                     </article>
                 @empty
-                    <p class="px-6 py-10 text-center text-sm text-slate-500">No accomplishments saved for this day yet.</p>
+                    <div class="p-8 text-center"><span class="report-upload-symbol mx-auto" aria-hidden="true">↑</span><h3 class="mt-3 font-semibold">Your first report starts here.</h3><p class="mt-2 text-sm text-slate-500 dark:text-slate-400">Choose a date and upload your completed report above.</p></div>
                 @endforelse
             </div>
+            {{ $dayReports->links() }}
         </section>
     </div>
 </x-dashboard-layout>

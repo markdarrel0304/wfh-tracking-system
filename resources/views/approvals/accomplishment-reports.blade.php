@@ -119,10 +119,10 @@
                                     <div class="flex items-center justify-between gap-3"><div><h4 class="font-semibold text-slate-900">Output attachments</h4><p class="mt-1 text-sm text-slate-500">Open files to validate the employee’s submitted work.</p></div><span class="text-xs font-semibold text-slate-500">{{ $report->outputAttachments->count() }} file{{ $report->outputAttachments->count() === 1 ? '' : 's' }}</span></div>
                                     @if ($report->outputAttachments->isNotEmpty())
                                         <div class="mt-4 grid gap-3 sm:grid-cols-2">
-                                            @foreach ($report->outputAttachments as $attachment)
+                                            @foreach ($report->outputAttachments->sortByDesc('id') as $attachment)
                                                 <a href="{{ route('accomplishments.attachments.download', $attachment) }}" class="flex min-w-0 items-center gap-3 rounded-lg bg-slate-50 p-3 transition hover:bg-blue-50">
                                                     <span class="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-blue-100 text-xs font-bold uppercase text-blue-700">{{ pathinfo($attachment->file_name, PATHINFO_EXTENSION) ?: 'file' }}</span>
-                                                    <span class="min-w-0 flex-1"><span class="block truncate text-sm font-semibold text-slate-800">{{ $attachment->file_name }}</span><span class="mt-1 block text-xs text-slate-500">{{ $attachment->size_bytes && $attachment->size_bytes >= 1048576 ? number_format($attachment->size_bytes / 1048576, 1).' MB' : number_format(($attachment->size_bytes ?? 0) / 1024, 1).' KB' }}</span><span class="mt-1 block truncate text-xs font-medium text-blue-700">{{ $attachment->dailyTask ? 'Task: '.$attachment->dailyTask->title : 'Supports the daily report' }}</span></span>
+                                                    <span class="min-w-0 flex-1"><span class="block truncate text-sm font-semibold text-slate-800">{{ $attachment->file_name }}</span><span class="mt-1 block text-xs text-slate-500">{{ $loop->first ? 'Latest uploaded file' : 'Earlier file' }} · {{ $attachment->size_bytes && $attachment->size_bytes >= 1048576 ? number_format($attachment->size_bytes / 1048576, 1).' MB' : number_format(($attachment->size_bytes ?? 0) / 1024, 1).' KB' }}</span><span class="mt-1 block truncate text-xs font-medium text-blue-700">{{ $attachment->dailyTask ? 'Task: '.$attachment->dailyTask->title : 'Accomplishment report document' }}</span></span>
                                                     <span class="text-xs font-semibold text-blue-700">Download</span>
                                                 </a>
                                             @endforeach
@@ -163,7 +163,7 @@
                     <article class="grid gap-3 px-6 py-5 md:grid-cols-[minmax(0,1fr)_10rem_minmax(0,1fr)] md:items-start">
                         <div>
                             <p class="font-semibold text-slate-900">{{ $report->employee->first_name }} {{ $report->employee->last_name }}</p>
-                            <p class="mt-1 text-sm text-slate-500">{{ $report->date->format('M j, Y') }} · Reviewed by {{ $report->reviewer?->first_name }} {{ $report->reviewer?->last_name }}</p>
+                            <p class="mt-1 text-sm text-slate-500">{{ $report->date->format('M j, Y') }} · Reviewed by {{ $report->reviewerUser?->name ?? trim($report->reviewer?->first_name.' '.$report->reviewer?->last_name) }}</p>
                         </div>
                         <span class="w-fit rounded-full bg-emerald-50 px-2.5 py-1 text-xs font-semibold text-emerald-700">Reviewed</span>
                         <p class="text-sm leading-6 text-slate-600">{{ $report->review_note ?: 'No review note added.' }}</p>

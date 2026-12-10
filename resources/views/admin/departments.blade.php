@@ -2,7 +2,7 @@
     <div class="mx-auto max-w-7xl space-y-6">
         <section class="flex flex-col gap-4 border-b border-slate-200 pb-6 sm:flex-row sm:items-end sm:justify-between">
             <div>
-                <p class="text-xs font-semibold uppercase tracking-[0.18em] text-blue-600">Administration</p>
+                <p class="dashboard-eyebrow">People / Organization</p>
                 <h1 class="mt-2 text-3xl font-semibold tracking-tight text-slate-950">Departments</h1>
                 <p class="mt-2 max-w-2xl text-sm text-slate-600">Manage the company’s departments, locations, employee assignment, and active status.</p>
             </div>

@@ -2,10 +2,12 @@
 
 namespace Tests\Feature;
 
+use App\Models\Attendance;
 use App\Models\Department;
 use App\Models\User;
 use App\Notifications\AccountSettingsUpdated;
 use App\Notifications\PasswordResetByAdministrator;
+use App\Support\EmployeeProfileProvisioner;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Notification;
@@ -58,6 +60,26 @@ class UserManagementControllerTest extends TestCase
 
         $this->assertTrue(Hash::check('new-secure-password', $managedUser->fresh()->password));
         Notification::assertSentTo($managedUser, PasswordResetByAdministrator::class);
+    }
+
+    public function test_account_status_changes_keep_the_existing_employee_and_history_in_sync(): void
+    {
+        $admin = User::factory()->create(['role' => 'admin']);
+        $department = Department::create(['name' => 'Engineering']);
+        $user = User::factory()->create(['role' => 'employee', 'department_id' => $department->id]);
+        $employee = app(EmployeeProfileProvisioner::class)->ensure($user);
+        $attendance = Attendance::create(['employee_id' => $employee->id, 'date' => today(), 'time_in' => '08:00:00', 'status' => 'present']);
+
+        foreach ([false, true] as $isActive) {
+            $this->actingAs($admin)->patch(route('admin.users.update', $user), [
+                'name' => $user->name, 'email' => $user->email, 'department_id' => $department->id,
+                'role' => 'employee', 'is_active' => $isActive,
+            ])->assertRedirect()->assertSessionHasNoErrors();
+
+            $this->assertSame($isActive ? 'active' : 'inactive', $employee->fresh()->status);
+            $this->assertSame($employee->id, $user->fresh()->employee->id);
+            $this->assertModelExists($attendance);
+        }
     }
 
     public function test_employee_cannot_access_user_management(): void

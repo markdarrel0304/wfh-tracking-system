@@ -25,7 +25,7 @@ class UpdateManagedUserRequest extends FormRequest
         return [
             'name' => ['required', 'string', 'max:255'],
             'email' => ['required', 'string', 'email', 'max:255', Rule::unique('users', 'email')->ignore($this->route('user'))],
-            'department_id' => ['nullable', 'integer', 'exists:departments,id'],
+            'department_id' => [Rule::requiredIf(in_array($this->input('role'), ['employee', 'supervisor'], true)), 'nullable', 'integer', 'exists:departments,id'],
             'role' => ['required', Rule::in(['employee', 'supervisor', 'admin'])],
             'is_active' => ['required', 'boolean'],
         ];

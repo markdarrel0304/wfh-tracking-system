@@ -14,7 +14,10 @@ class AuthenticationTest extends TestCase
     {
         $response = $this->get('/login');
 
-        $response->assertStatus(200);
+        $response
+            ->assertStatus(200)
+            ->assertSee('Switch to dark mode')
+            ->assertSee('Use dark mode');
     }
 
     public function test_users_can_authenticate_using_the_login_screen(): void

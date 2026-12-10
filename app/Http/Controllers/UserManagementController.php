@@ -10,8 +10,10 @@ use App\Models\Department;
 use App\Models\User;
 use App\Notifications\AccountSettingsUpdated;
 use App\Notifications\PasswordResetByAdministrator;
+use App\Support\EmployeeProfileProvisioner;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Validation\ValidationException;
 use Illuminate\View\View;
@@ -53,11 +55,16 @@ class UserManagementController extends Controller
         ]);
     }
 
-    public function store(StoreManagedUserRequest $request, AuditLogger $auditLogger): RedirectResponse
+    public function store(StoreManagedUserRequest $request, AuditLogger $auditLogger, EmployeeProfileProvisioner $profileProvisioner): RedirectResponse
     {
         $data = $request->validated();
         $data['password'] = Hash::make($data['password']);
-        $user = User::create($data);
+        $user = DB::transaction(function () use ($data, $profileProvisioner): User {
+            $user = User::create($data);
+            $profileProvisioner->ensure($user);
+
+            return $user;
+        });
 
         $auditLogger->record($request->user(), 'user.created', $user, "Created the {$user->role} account for {$user->name}.", [
             'role' => $user->role,
@@ -67,13 +74,16 @@ class UserManagementController extends Controller
         return back()->with('success', 'User account created successfully.');
     }
 
-    public function update(UpdateManagedUserRequest $request, User $user, AuditLogger $auditLogger): RedirectResponse
+    public function update(UpdateManagedUserRequest $request, User $user, AuditLogger $auditLogger, EmployeeProfileProvisioner $profileProvisioner): RedirectResponse
     {
         $data = $request->validated();
         $originalSettings = $user->only(['role', 'department_id', 'is_active']);
         $this->ensureCurrentAdminKeepsAccess($request, $user, $data);
         $this->ensureAnotherActiveAdminRemains($user, $data['role'], (bool) $data['is_active']);
-        $user->update($data);
+        DB::transaction(function () use ($user, $data, $profileProvisioner): void {
+            $user->update($data);
+            $profileProvisioner->ensure($user);
+        });
 
         $auditLogger->record($request->user(), 'user.updated', $user, "Updated the account settings for {$user->name}.", [
             'role' => $user->role,

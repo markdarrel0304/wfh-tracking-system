@@ -19,6 +19,40 @@ class WfhApprovalTest extends TestCase
 {
     use RefreshDatabase;
 
+    public function test_first_time_employee_is_offered_the_request_guide(): void
+    {
+        $user = User::factory()->create(['role' => 'employee']);
+        $this->createEmployeeFor($user);
+        $this->createPendingRequestFor($this->createEmployeeFor(User::factory()->create(['role' => 'employee'])));
+
+        $this->actingAs($user)->get(route('wfh.requests.create'))
+            ->assertOk()
+            ->assertViewHas('isFirstRequest', true)
+            ->assertSee('Request walkthrough');
+    }
+
+    public function test_returning_employee_can_replay_the_request_guide(): void
+    {
+        $user = User::factory()->create(['role' => 'employee']);
+        $this->createPendingRequestFor($this->createEmployeeFor($user));
+
+        $this->actingAs($user)->get(route('wfh.requests.create'))
+            ->assertOk()
+            ->assertViewHas('isFirstRequest', false)
+            ->assertSee('Request walkthrough');
+    }
+
+    public function test_request_calendar_contains_exactly_six_full_weeks(): void
+    {
+        $this->travelTo('2026-12-09 10:00:00');
+        $user = User::factory()->create(['role' => 'employee']);
+        $this->createEmployeeFor($user);
+
+        $this->actingAs($user)->get(route('wfh.requests.create'))
+            ->assertOk()
+            ->assertViewHas('calendarDays', fn (array $days): bool => count($days) === 42);
+    }
+
     public function test_admin_can_approve_a_pending_wfh_request(): void
     {
         $admin = User::factory()->create(['role' => 'admin']);
@@ -121,7 +155,7 @@ class WfhApprovalTest extends TestCase
         $this->actingAs($admin)
             ->get(route('wfh.approval.review', $wfhRequest))
             ->assertOk()
-            ->assertSee('Review remote-work request')
+            ->assertSee('Review WFH request')
             ->assertSee($wfhRequest->reason);
     }
 
@@ -197,7 +231,7 @@ class WfhApprovalTest extends TestCase
             ->post(route('wfh.requests.store'), [
                 'request_type' => 'Work From Home',
                 'date_from' => '2026-09-28',
-                'date_to' => '2026-09-29',
+                'date_to' => '2026-09-28',
                 'start_time' => '08:00',
                 'end_time' => '17:00',
                 'reason' => 'Overlapping remote work.',

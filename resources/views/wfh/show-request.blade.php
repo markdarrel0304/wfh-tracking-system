@@ -33,7 +33,7 @@
                     <p class="text-sm font-medium text-slate-800">{{ $wfhRequest->request_type }}</p>
                 </div>
                 <div>
-                    <p class="text-xs text-slate-500 uppercase tracking-wider mb-1">Date Range</p>
+                    <p class="text-xs text-slate-500 uppercase tracking-wider mb-1">WFH day</p>
                     <p class="text-sm font-medium text-slate-800">
                         {{ $wfhRequest->date_from->format('M d, Y') }}
                         @if ($wfhRequest->date_to && $wfhRequest->date_to != $wfhRequest->date_from)
@@ -109,5 +109,17 @@
                 </div>
             @endif
         </div>
+        @if ($dateChanges->isNotEmpty())
+            <section class="mt-6 rounded-xl border border-slate-200 bg-white p-5 shadow-sm">
+                <h2 class="text-lg font-semibold text-slate-900">Admin schedule changes</h2>
+                @foreach ($dateChanges as $change)
+                    <div class="mt-4 border-t border-slate-200 pt-4 text-sm text-slate-700">
+                        <p class="font-semibold">{{ $change->metadata['previous_date_from'] }} → {{ $change->metadata['date_from'] }}</p>
+                        <p class="mt-1">{{ $change->metadata['reason'] }}</p>
+                        <p class="mt-1 text-xs text-slate-500">{{ $change->created_at->format('M j, Y g:i A') }}</p>
+                    </div>
+                @endforeach
+            </section>
+        @endif
     </div>
 </x-dashboard-layout>

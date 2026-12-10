@@ -1,8 +1,8 @@
 <x-dashboard-layout title="Time In / Out">
     @php
-        $timeIn = $schedule?->time_in ?? '08:00:00';
-        $timeOut = $schedule?->time_out ?? '17:00:00';
-        $overtimeStart = $schedule?->overtime_start ?? '17:30:00';
+        $timeIn = $workdayHours['time_in'];
+        $timeOut = $workdayHours['time_out'];
+        $overtimeStart = $workdayHours['overtime_start'];
         $formatScheduleTime = static fn (string $time): string => \Carbon\Carbon::parse($time)->format('g:i A');
         $regularTimeOut = \Carbon\Carbon::parse(today()->toDateString().' '.$timeOut);
         $isClockedIn = $todayAttendance?->time_in && ! $todayAttendance?->time_out;
@@ -80,7 +80,9 @@
                     @elseif (! $todayAttendance?->time_in)
                         <a href="{{ route('wfh.requests.create') }}" class="inline-flex w-full items-center justify-center rounded-lg bg-blue-600 px-5 py-2.5 text-sm font-semibold text-white shadow-sm transition hover:bg-blue-700 sm:w-auto">Request WFH schedule</a>
                     @elseif (! $todayAttendance->time_out)
+                        @if (! $canEarlyClockOut)
                         <form method="POST" action="{{ route('attendance.time-out') }}">@csrf @method('PATCH')<button type="submit" class="inline-flex w-full justify-center rounded-lg bg-slate-900 px-5 py-2.5 text-sm font-semibold text-white shadow-sm transition hover:bg-slate-800 sm:w-auto">Clock out regular work</button></form>
+                        @endif
                         <p class="self-center text-xs text-slate-500">Early clock out is available any time before {{ $formatScheduleTime($timeOut) }}. Regular time out is available from {{ $formatScheduleTime($timeOut) }}.</p>
                     @elseif (! $todayAttendance->overtime_in && $overtimeEligible)
                         <form method="POST" action="{{ route('attendance.overtime.start') }}">@csrf @method('PATCH')<button type="submit" class="inline-flex w-full justify-center rounded-lg bg-blue-600 px-5 py-2.5 text-sm font-semibold text-white shadow-sm transition hover:bg-blue-700 sm:w-auto">Start overtime</button></form>

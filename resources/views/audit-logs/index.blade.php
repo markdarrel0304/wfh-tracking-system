@@ -23,7 +23,7 @@
                 </div>
                 <div>
                     <label for="event" class="text-sm font-semibold text-slate-800">Activity</label>
-                    <select id="event" name="event" class="mt-1.5 w-full rounded-lg border-slate-300 text-sm shadow-sm focus:border-blue-500 focus:ring-blue-500">
+                    <select id="event" name="event" class="workspace-select mt-1.5 w-full rounded-lg border-slate-300 text-sm shadow-sm focus:border-blue-500 focus:ring-blue-500">
                         <option value="">All activity</option>
                         @foreach ($eventLabels as $event => $label)
                             <option value="{{ $event }}" @selected(request('event') === $event)>{{ $label }}</option>

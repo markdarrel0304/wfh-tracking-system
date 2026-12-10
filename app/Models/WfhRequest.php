@@ -10,6 +10,17 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
 
 class WfhRequest extends Model
 {
+    public const WEEKLY_DAY_LIMIT = 1;
+
+    public function scopeReservingWeek(Builder $query, CarbonInterface|string $date): Builder
+    {
+        $day = Carbon::parse($date);
+
+        return $query->whereIn('status', ['pending', 'approved'])
+            ->whereDate('date_from', '<=', $day->copy()->endOfWeek(Carbon::SUNDAY))
+            ->whereDate('date_to', '>=', $day->copy()->startOfWeek(Carbon::MONDAY));
+    }
+
     protected $fillable = [
         'employee_id',
         'request_type',
@@ -22,6 +33,7 @@ class WfhRequest extends Model
         'reviewer_document',
         'status',
         'approver_id',
+        'reviewed_by_user_id',
         'approved_at',
         'remarks',
     ];
@@ -44,7 +56,7 @@ class WfhRequest extends Model
 
     public function approverUser(): BelongsTo
     {
-        return $this->belongsTo(User::class, 'approver_id');
+        return $this->belongsTo(User::class, 'reviewed_by_user_id');
     }
 
     public function scopeApprovedOn(Builder $query, CarbonInterface|string|null $date = null): Builder

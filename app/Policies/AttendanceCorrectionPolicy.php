@@ -12,7 +12,7 @@ class AttendanceCorrectionPolicy
      */
     public function viewAny(User $user): bool
     {
-        return $user->employee !== null;
+        return $user->employee !== null || in_array($user->role, ['admin', 'supervisor'], true);
     }
 
     /**

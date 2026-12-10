@@ -8,7 +8,7 @@
                     <div><p class="font-bold tracking-tight">WFH Tracker</p><p class="text-xs text-slate-400">Workforce workspace</p></div>
                 </div>
                 <div class="relative my-auto py-12"><p class="text-xs font-bold uppercase tracking-[0.2em] text-blue-300">One workspace</p><h1 class="mt-4 text-4xl font-bold tracking-tight">Keep every workday in sync.</h1><p class="mt-4 max-w-sm text-sm leading-6 text-slate-300">Manage attendance, work-from-home plans, and accomplishments from one clear workspace.</p></div>
-                <div class="relative space-y-4 border-t border-white/10 pt-7"><div class="flex items-center gap-3 text-sm text-slate-200"><span class="flex h-7 w-7 items-center justify-center rounded-full bg-white/10 text-xs font-bold text-cyan-200">01</span>Track attendance with confidence</div><div class="flex items-center gap-3 text-sm text-slate-200"><span class="flex h-7 w-7 items-center justify-center rounded-full bg-white/10 text-xs font-bold text-cyan-200">02</span>Plan and review remote work</div><div class="flex items-center gap-3 text-sm text-slate-200"><span class="flex h-7 w-7 items-center justify-center rounded-full bg-white/10 text-xs font-bold text-cyan-200">03</span>Keep completed work documented</div></div>
+                <div class="relative space-y-4 border-t border-white/10 pt-7"><div class="flex items-center gap-3 text-sm text-slate-200"><span class="flex h-7 w-7 items-center justify-center rounded-full bg-white/10 text-xs font-bold text-cyan-200">01</span>Track attendance with confidence</div><div class="flex items-center gap-3 text-sm text-slate-200"><span class="flex h-7 w-7 items-center justify-center rounded-full bg-white/10 text-xs font-bold text-cyan-200">02</span>Plan and review work from home</div><div class="flex items-center gap-3 text-sm text-slate-200"><span class="flex h-7 w-7 items-center justify-center rounded-full bg-white/10 text-xs font-bold text-cyan-200">03</span>Keep completed work documented</div></div>
             </section>
 
             <section class="flex items-center px-6 py-10 sm:px-12 lg:col-span-3 lg:px-16">
@@ -27,7 +27,9 @@
                         <label class="flex items-center gap-2 text-sm text-slate-600 dark:text-slate-300"><input type="checkbox" name="remember" class="rounded border-slate-300 text-blue-600 focus:ring-blue-500 dark:border-slate-600">Keep me signed in</label>
                         <button type="submit" class="inline-flex w-full items-center justify-center rounded-xl bg-blue-600 px-4 py-3 text-sm font-semibold text-white shadow-lg shadow-blue-600/20 transition hover:bg-blue-700 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:ring-offset-2 dark:focus:ring-offset-slate-900">Sign in</button>
                     </form>
-                    <p class="mt-7 text-center text-sm text-slate-500 dark:text-slate-300">New to the workspace? <a href="{{ route('register') }}" class="font-semibold text-blue-600 hover:text-blue-700">Create an account</a></p>
+                    @if (config('app.registration_enabled'))
+                        <p class="mt-7 text-center text-sm text-slate-500 dark:text-slate-300">New to the workspace? <a href="{{ route('register') }}" class="font-semibold text-blue-600 hover:text-blue-700">Create an account</a></p>
+                    @endif
                 </div>
             </section>
         </div>

@@ -10,6 +10,9 @@
             </a>
         </div>
 
+        @if (session('success'))<p role="status" class="rounded-xl bg-emerald-50 p-4 text-sm text-emerald-800 dark:bg-emerald-950 dark:text-emerald-200">{{ session('success') }}</p>@endif
+        @if ($errors->any())<div role="alert" class="rounded-xl bg-rose-50 p-4 text-sm text-rose-800 dark:bg-rose-950 dark:text-rose-200"><p class="font-semibold">Your changes have not been saved.</p><ul class="mt-2 list-inside list-disc">@foreach ($errors->all() as $error)<li>{{ $error }}</li>@endforeach</ul></div>@endif
+
         {{-- Profile header --}}
         <div class="bg-white rounded-xl shadow-sm border border-slate-200 p-6">
             <div class="flex flex-col md:flex-row gap-6">
@@ -48,9 +51,9 @@
         </div>
 
         {{-- Edit Profile Form --}}
-        <div class="bg-white rounded-xl shadow-sm border border-slate-200 p-6">
+        <div id="edit-profile" class="scroll-mt-6 bg-white rounded-xl shadow-sm border border-slate-200 p-6">
             <h4 class="text-lg font-semibold text-slate-800 mb-4">Edit Profile</h4>
-            <form method="POST" action="{{ route('employees.profile', $employee) }}" class="space-y-6">
+            <form method="POST" action="{{ route('employees.update', $employee) }}" class="space-y-6">
                 @csrf
                 @method('PATCH')
 
